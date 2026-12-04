@@ -581,8 +581,9 @@ export default function CameraWallPage() {
     if (typeof document !== "undefined" && document.visibilityState === "hidden" && !forceHighRes) return;
     if (runningRef.current.has(camera.id) && !forceHighRes) return;
     
-    // Don't hammer the API if the background ping detected it as offline
-    if (camera.status?.isOnline === false) {
+    // Don't hammer the API on automatic background polls if the background ping detected it as offline,
+    // unless the user explicitly forced a fresh reload or opened the camera in fullscreen.
+    if (camera.status?.isOnline === false && !fresh && !forceHighRes) {
        setImages((current) => ({
          ...current,
          [camera.id]: { ...current[camera.id], state: "error", message: "Kamera ist offline" }
@@ -597,7 +598,12 @@ export default function CameraWallPage() {
     try {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 25000);
-      const urls = [...camera.snapshotUris, ...camera.streamUris].filter(Boolean).slice(0, 4);
+      const validSnapshots = camera.snapshotUris.filter((u) => /^https?:\/\//i.test(u.trim()));
+      const validStreams = camera.streamUris.filter((u) => /^(?:rtsps?|https?):\/\//i.test(u.trim()));
+      const urls = [...validSnapshots, ...validStreams].slice(0, 4);
+      if (!urls.length) {
+        throw new Error("Keine gültige Bild- oder Stream-URL konfiguriert");
+      }
       const response = await fetch(apiUrl("/api/thumbnail"), {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -638,6 +644,15 @@ export default function CameraWallPage() {
         ...current,
         [camera.id]: { src, sourceUri, state: "ok", updatedAt: new Date() }
       }));
+      if (camera.status?.isOnline === false) {
+        setCameras((prev) =>
+          prev.map((c) =>
+            c.id === camera.id
+              ? { ...c, status: { isOnline: true, lastSeen: new Date().toISOString() } }
+              : c
+          )
+        );
+      }
     } catch (error) {
       const message = error instanceof DOMException && error.name === "AbortError"
         ? "Zeitüberschreitung"
@@ -656,7 +671,7 @@ export default function CameraWallPage() {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     refreshRunningRef.current = true;
     let nextIndex = 0;
-    const workers = Array.from({ length: Math.min(2, cameraList.length) }, async () => {
+    const workers = Array.from({ length: Math.min(4, cameraList.length) }, async () => {
       while (nextIndex < cameraList.length) {
         const camera = cameraList[nextIndex++];
         if (!liveCamerasRef.current.has(camera.id)) await loadCamera(camera, fresh);

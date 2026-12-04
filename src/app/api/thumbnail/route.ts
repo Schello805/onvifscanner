@@ -93,6 +93,7 @@ const cache = new Map<string, CacheEntry>();
 const CACHE_MAX_ENTRIES = clampInt(process.env.THUMBNAIL_CACHE_MAX_ENTRIES ?? 256, 0, 2048);
 const latestCameraSnapshots = new Map<string, { ts: number; bytes: Buffer }>();
 const failedRtspCooldown = new Map<string, number>();
+const failedHttpCooldown = new Map<string, number>();
 
 export async function GET(req: Request) {
   const urlObj = new URL(req.url);
@@ -249,7 +250,7 @@ export async function POST(req: Request) {
 
   let acquired = false;
   try {
-    const maxConcurrency = clampInt(process.env.THUMBNAIL_MAX_CONCURRENCY ?? 2, 1, 8);
+    const maxConcurrency = clampInt(process.env.THUMBNAIL_MAX_CONCURRENCY ?? 4, 1, 8);
     const cacheTtlMs = clampInt(process.env.THUMBNAIL_CACHE_TTL_MS ?? 10_000, 0, 300_000);
     const attemptLog: string[] = [];
     let attempts = 0;
@@ -399,6 +400,12 @@ export async function POST(req: Request) {
         }
         if (!ab) continue;
       } else {
+        const hasFallbackCandidates = parsedCandidates.length > 1;
+        const httpCooldownUntil = failedHttpCooldown.get(url.toString()) ?? 0;
+        if (!body.fresh && hasFallbackCandidates && Date.now() < httpCooldownUntil) {
+          attemptLog.push(`Protocol: HTTP skipped (cooling down for ${Math.round((httpCooldownUntil - Date.now()) / 1000)}s)`);
+          continue;
+        }
         const debugLog: string[] = [];
         for (const cred of credCandidates) {
           const res = await fetchWithDigestAuth({
@@ -441,14 +448,24 @@ export async function POST(req: Request) {
           }
           ab = resBuf;
           contentType = cType;
+          failedHttpCooldown.delete(url.toString());
           break;
         }
-        if (!ab) continue;
+        if (!ab) {
+          if (hasFallbackCandidates) {
+            failedHttpCooldown.set(url.toString(), Date.now() + 120_000);
+          }
+          continue;
+        }
       }
 
       const input = Buffer.from(ab);
       if (body.cameraId) {
         latestCameraSnapshots.set(body.cameraId, { ts: Date.now(), bytes: input });
+        void prisma.deviceStatus.updateMany({
+          where: { cameraId: body.cameraId, isOnline: false },
+          data: { isOnline: true, lastSeen: new Date(), pingFailures: 0 },
+        }).catch(() => {});
       }
       const sharp = await getSharp();
       configureSharpOnce(sharp);

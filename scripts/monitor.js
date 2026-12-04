@@ -165,10 +165,51 @@ async function mapWithConcurrency(items, concurrency, task) {
   return results;
 }
 
-async function pingCamera(ip, port = 554) {
+function extractCandidatePorts(cam) {
+  const ports = [];
+  const addPort = (p) => {
+    const num = Number(p);
+    if (Number.isInteger(num) && num > 0 && num <= 65535 && num !== 9997 && num !== 3000 && !ports.includes(num)) {
+      ports.push(num);
+    }
+  };
+  for (const field of [cam.streamUris, cam.snapshotUris]) {
+    if (!field) continue;
+    try {
+      const list = JSON.parse(field);
+      if (Array.isArray(list)) {
+        for (const raw of list) {
+          if (typeof raw !== 'string') continue;
+          try {
+            const u = new URL(raw);
+            if (u.port) {
+              addPort(u.port);
+            } else if (u.protocol === 'rtsp:' || u.protocol === 'rtsps:') {
+              addPort(554);
+            } else if (u.protocol === 'https:') {
+              addPort(443);
+            } else if (u.protocol === 'http:') {
+              addPort(80);
+            }
+          } catch {
+            // ignore invalid URL entries
+          }
+        }
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+  for (const fallback of [554, 80, 2020, 8000, 8080, 8899, 8554]) {
+    addPort(fallback);
+  }
+  return ports;
+}
+
+async function pingCamera(ip, port = 554, timeoutMs = 2000) {
   return new Promise((resolve) => {
     const socket = new net.Socket();
-    socket.setTimeout(2500);
+    socket.setTimeout(timeoutMs);
     socket.on('connect', () => {
       socket.destroy();
       resolve(true);
@@ -182,6 +223,19 @@ async function pingCamera(ip, port = 554) {
     });
     socket.connect(port, ip);
   });
+}
+
+async function checkCameraReachable(cam) {
+  const ports = extractCandidatePorts(cam);
+  // Check primary configured ports first (fast path)
+  for (const port of ports.slice(0, 2)) {
+    if (await pingCamera(cam.ip, port, 2000)) return true;
+  }
+  // Probe remaining candidate/ONVIF ports in parallel so unreachable cameras don't stall the cycle
+  const remaining = ports.slice(2, 7);
+  if (!remaining.length) return false;
+  const results = await Promise.all(remaining.map((port) => pingCamera(cam.ip, port, 1500)));
+  return results.some(Boolean);
 }
 
 async function runMonitorCycle() {
@@ -214,11 +268,7 @@ async function runMonitorCycle() {
       include: { status: true, storageTarget: true },
     });
     const cameraChecks = await mapWithConcurrency(cameras, 8, async (cam) => {
-      // First try RTSP port, fallback to HTTP port 80 if needed
-      let isOnline = await pingCamera(cam.ip, 554);
-      if (!isOnline) {
-        isOnline = await pingCamera(cam.ip, 80);
-      }
+      const isOnline = await checkCameraReachable(cam);
       return { cam, isOnline };
     });
 
