@@ -155,7 +155,7 @@ export async function runScan(
       }
 
       // If HTTP/ONVIF port is open, try common ONVIF device_service paths in priority order (dedicated ONVIF ports first).
-      const onvifPortPriority = [8899, 8000, 2020, 5000, 8080, 8888, 8081, 80];
+      const onvifPortPriority = [8899, 8000, 2020, 19443, 5000, 8080, 8888, 8081, 80];
       const onvifHttpPorts = openTcpPorts
         .filter((p) => onvifPortPriority.includes(p))
         .sort((a, b) => onvifPortPriority.indexOf(a) - onvifPortPriority.indexOf(b));
@@ -167,10 +167,23 @@ export async function runScan(
       if (httpsPort) xaddrs.push(`https://${ip}:${httpsPort}/onvif/device_service`);
 
       const hasDedicatedCameraPort = openTcpPorts.some((p) =>
-        [554, 8554, 10554, 8555, 8000, 8899, 2020, 5000].includes(p)
+        [554, 8554, 10554, 8555, 8000, 8899, 2020, 5000, 19443].includes(p)
       );
       const alreadyProbedByWs = Boolean(skipOnvifIps?.has(ip));
       const shouldProbeOnvifNow = !alreadyProbedByWs && req.deepProbe && (deepProbeCidr || hasDedicatedCameraPort);
+
+      // For hosts that ONLY expose HTTP ports (e.g. legacy D-Link DCS cameras without RTSP/ONVIF),
+      // run a tiny 500ms HTTP root banner check to see if it identifies as an IP camera.
+      const hasOnlyWebPorts =
+        !hasDedicatedCameraPort && openTcpPorts.some((p) => [80, 8080, 8081, 443].includes(p));
+      if (hasOnlyWebPorts && !alreadyProbedByWs) {
+        const webPort = openTcpPorts.find((p) => [80, 8080, 8081, 443].includes(p))!;
+        const banner = await quickDetectHttpCameraBanner(ip, webPort, signal);
+        if (banner.isCamera) {
+          if (banner.manufacturer) result.manufacturer ??= banner.manufacturer;
+          if (banner.model) result.model ??= banner.model;
+        }
+      }
 
       if (xaddrs.length) {
         if (shouldProbeOnvifNow) {
@@ -226,10 +239,32 @@ export async function runScan(
       return result;
     });
 
+    let postScanArp = new Map<string, string>();
+    try {
+      postScanArp = await getArpTable();
+    } catch {
+      // ignore
+    }
+
     const cameraCandidates = scanned.filter((r) => {
+      if (!r.mac) r.mac = postScanArp.get(r.ip);
+      const ouiVendor = lookupVendorByMac(r.mac);
+      if (!r.manufacturer && ouiVendor) {
+        r.manufacturer = ouiVendor;
+      }
       if (isConfirmedCamera(r)) return true;
       const ports = r.openTcpPorts ?? [];
-      return ports.some((p) => [554, 8554, 10554, 8555, 8000, 8899, 2020, 5000].includes(p));
+      if (ports.some((p) => [554, 8554, 10554, 8555, 8000, 8899, 2020, 5000, 19443].includes(p))) {
+        return true;
+      }
+      // Keep HTTP-only hosts whose MAC OUI belongs to a known camera brand (e.g. D-Link, Foscam, Axis, SONOFF)
+      if (ports.some((p) => [80, 8080, 8081, 443].includes(p)) && r.manufacturer) {
+        const m = r.manufacturer.toLowerCase();
+        if (["d-link", "dlink", "sonoff", "foscam", "axis", "hikvision", "dahua", "reolink", "instar", "mobotix", "vivotek", "hanwha", "wansview"].some((v) => m.includes(v))) {
+          return true;
+        }
+      }
+      return false;
     });
     warnings.push(
       req.preset === "auto"
@@ -324,7 +359,7 @@ export async function runScan(
       throwIfAborted();
       try {
         if (!r.onvif?.ok) {
-          const onvifPortPriority = [8899, 8000, 2020, 5000, 8080, 8888, 8081, 80];
+          const onvifPortPriority = [8899, 8000, 2020, 19443, 5000, 8080, 8888, 8081, 80];
           const portXaddrs = (r.openTcpPorts ?? [])
             .filter((p) => onvifPortPriority.includes(p))
             .sort((a, b) => onvifPortPriority.indexOf(a) - onvifPortPriority.indexOf(b))
@@ -378,6 +413,29 @@ export async function runScan(
             };
           }
         }
+
+        // Fallback RTSP root handshake (OPTIONS/DESCRIBE) if port 554/8554/10554 is open
+        // and neither ONVIF nor vendor probing confirmed the RTSP server yet (e.g. SONOFF with unconfigured/different RTSP password)
+        if (!r.rtsp?.ok && !r.rtsp?.statusLine && r.rtsp?.port) {
+          try {
+            const rootRtsp = await probeRtsp({
+              ip: r.ip,
+              port: r.rtsp.port,
+              timeoutMs: Math.min(req.timeoutMs, 1500),
+              credentials: req.credentials,
+              credentialsList: credsList.length ? credsList : undefined,
+              signal
+            });
+            r.rtsp = {
+              ...rootRtsp,
+              uris: r.rtsp.uris,
+              candidates: r.rtsp.candidates ?? buildRtspCandidates({ ip: r.ip, port: r.rtsp.port })
+            };
+          } catch {
+            // ignore
+          }
+        }
+
         finalizeCameraResult(r);
         if (isConfirmedCamera(r)) {
           onPhase?.({ type: "item", item: r });
@@ -475,7 +533,10 @@ function isConfirmedCamera(result: ScanResult): boolean {
       "tapo",
       "tp-link",
       "vigi",
+      "d-link",
+      "dlink",
       "sonoff",
+      "ewelink",
       "wansview",
       "eufy",
       "ezviz",
@@ -493,8 +554,19 @@ function isConfirmedCamera(result: ScanResult): boolean {
       "zosi"
     ];
     if (cameraVendors.some((cv) => m.includes(cv))) {
-      const hasCameraPort = result.openTcpPorts?.some((p) => [554, 8554, 8000, 8899, 2020, 5000].includes(p));
+      const hasCameraPort = result.openTcpPorts?.some((p) =>
+        [554, 8554, 10554, 8555, 8000, 8899, 2020, 5000, 19443].includes(p)
+      );
       if (hasCameraPort) return true;
+      // HTTP-only legacy cameras (e.g. D-Link DCS-930L/932L) confirmed via HTTP camera banner model or dedicated camera OUI
+      if (
+        result.model ||
+        ["d-link", "dlink", "foscam", "axis", "instar", "mobotix", "wansview"].some((v) => m.includes(v))
+      ) {
+        if (result.openTcpPorts?.some((p) => [80, 8080, 8081, 443].includes(p))) {
+          return true;
+        }
+      }
     }
   }
 
@@ -690,4 +762,108 @@ function clampInt(value: unknown, min: number, max: number): number {
   if (!Number.isFinite(n)) return min;
   const i = Math.trunc(n);
   return Math.min(max, Math.max(min, i));
+}
+
+async function quickDetectHttpCameraBanner(
+  ip: string,
+  port: number,
+  outerSignal?: AbortSignal
+): Promise<{ isCamera: boolean; manufacturer?: string; model?: string }> {
+  const proto = port === 443 ? "https" : "http";
+  const hostPort = (proto === "http" && port === 80) || (proto === "https" && port === 443) ? ip : `${ip}:${port}`;
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (outerSignal) {
+    if (outerSignal.aborted) return { isCamera: false };
+    outerSignal.addEventListener("abort", onAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), 550);
+  try {
+    const res = await fetch(`${proto}://${hostPort}/`, {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      headers: { "user-agent": "ONVIFscanner/0.1", accept: "text/html,*/*;q=0.8" }
+    });
+    const rawWww = res.headers.get("www-authenticate") ?? "";
+    const www = rawWww.toLowerCase();
+    const server = (res.headers.get("server") ?? "").toLowerCase();
+
+    // Check realm="DCS-932L" or similar D-Link / legacy IP camera WWW-Authenticate realms
+    const realmMatch = /realm="([^"]+)"/i.exec(rawWww);
+    const realm = realmMatch?.[1]?.trim() ?? "";
+    if (/^dcs-[a-z0-9-]+/i.test(realm)) {
+      return { isCamera: true, manufacturer: "D-Link", model: realm };
+    }
+    if (www.includes("d-link") || server.includes("d-link")) {
+      return { isCamera: true, manufacturer: "D-Link" };
+    }
+    if (www.includes("foscam") || server.includes("foscam")) {
+      return { isCamera: true, manufacturer: "Foscam" };
+    }
+    if (www.includes("axis") || server.includes("axis")) {
+      return { isCamera: true, manufacturer: "Axis" };
+    }
+    if (www.includes("hikvision") || www.includes("isapi") || server.includes("hikvision")) {
+      return { isCamera: true, manufacturer: "Hikvision" };
+    }
+    if (www.includes("dahua") || server.includes("dh_web") || server.includes("dahua")) {
+      return { isCamera: true, manufacturer: "Dahua" };
+    }
+    if (
+      www.includes("ip camera") ||
+      www.includes("network camera") ||
+      www.includes("netcam") ||
+      www.includes("ipcam") ||
+      server.includes("alphapd") ||
+      server.includes("uc-httpd") ||
+      server.includes("ipcamera")
+    ) {
+      return { isCamera: true };
+    }
+
+    // Check small HTML title if 200 OK (e.g. unauthenticated login frameset on D-Link DCS / Foscam / Axis)
+    if (res.ok) {
+      const cType = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (cType.includes("text/html")) {
+        const reader = res.body?.getReader();
+        if (reader) {
+          const { value } = await reader.read();
+          await reader.cancel().catch(() => {});
+          if (value) {
+            const snippet = Buffer.from(value.slice(0, 4096)).toString("utf8");
+            const dcsMatch = /\b(DCS-[0-9A-Z]{3,8})\b/i.exec(snippet);
+            if (dcsMatch) {
+              return { isCamera: true, manufacturer: "D-Link", model: dcsMatch[1].toUpperCase() };
+            }
+            const lower = snippet.toLowerCase();
+            if (
+              lower.includes("<title>network camera") ||
+              lower.includes("<title>ip camera") ||
+              lower.includes("d-link internet camera") ||
+              lower.includes("wireless internet camera") ||
+              lower.includes("webviewer for") ||
+              lower.includes("/video/mjpg.cgi") ||
+              lower.includes("/image/jpeg.cgi")
+            ) {
+              return {
+                isCamera: true,
+                manufacturer: lower.includes("d-link") ? "D-Link" : undefined
+              };
+            }
+          }
+        }
+      } else {
+        await res.body?.cancel().catch(() => {});
+      }
+    } else {
+      await res.body?.cancel().catch(() => {});
+    }
+    return { isCamera: false };
+  } catch {
+    return { isCamera: false };
+  } finally {
+    clearTimeout(timer);
+    if (outerSignal) outerSignal.removeEventListener("abort", onAbort);
+  }
 }

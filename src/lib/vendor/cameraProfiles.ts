@@ -155,19 +155,24 @@ export const VENDOR_CAMERA_PROFILES: VendorCameraProfile[] = [
   {
     id: "dlink",
     label: "D-Link",
-    match: ["dlink", "d-link", "dcs-"],
+    match: ["dlink", "d-link", "dcs-", "alphapd"],
     rtsp: [
       { label: "RTSP Live 1", path: "/live1.sdp" },
       { label: "RTSP Live 2", path: "/live2.sdp" },
-      { label: "RTSP Play 1", path: "/play1.sdp" }
+      { label: "RTSP Play 1", path: "/play1.sdp" },
+      { label: "RTSP Play 2", path: "/play2.sdp" },
+      { label: "RTSP Live 12", path: "/live12.sdp" }
     ],
     httpStream: [
       { label: "HTTP MJPEG", path: "/video/mjpg.cgi" },
       { label: "HTTP MJPEG Stream", path: "/mjpeg.cgi" },
-      { label: "HTTP MJPEG Video", path: "/video.cgi" }
+      { label: "HTTP MJPEG Video", path: "/video.cgi" },
+      { label: "HTTP MJPEG CGI", path: "/cgi/mjpg/mjpeg.cgi" }
     ],
     snapshot: [
       { label: "Snapshot JPEG", path: "/image/jpeg.cgi" },
+      { label: "Snapshot CGI JPG", path: "/cgi/jpg/image.cgi" },
+      { label: "Snapshot Video JPG", path: "/cgi-bin/video.jpg" },
       { label: "Snapshot Front", path: "/image/front.jpg" }
     ]
   },
@@ -192,10 +197,11 @@ export const VENDOR_CAMERA_PROFILES: VendorCameraProfile[] = [
   {
     id: "sonoff",
     label: "SONOFF / eWeLink",
-    match: ["sonoff", "ewelink", "cams2", "cam-slim", "gk-200"],
+    match: ["sonoff", "ewelink", "cams2", "cam-slim", "gk-200", "coolkit", "itead"],
     rtsp: [
       { label: "RTSP AV Stream Ch0", path: "/av_stream/ch0" },
-      { label: "RTSP AV Stream Ch1", path: "/av_stream/ch1" }
+      { label: "RTSP AV Stream Ch1", path: "/av_stream/ch1" },
+      { label: "RTSP Live Ch00_0", path: "/live/ch00_0" }
     ],
     httpStream: [],
     snapshot: []

@@ -22,7 +22,7 @@ export async function probeVendorUrls(args: {
   const httpStreamUris: string[] = [];
   const snapshotUris: string[] = [];
   let deviceInformation: VendorUrlResult["deviceInformation"];
-  const deadlineAt = Date.now() + clampInt(process.env.VENDOR_PROBE_CAMERA_BUDGET_MS ?? "2500", 900, 8000);
+  const deadlineAt = Date.now() + clampInt(process.env.VENDOR_PROBE_CAMERA_BUDGET_MS ?? "3800", 900, 8000);
   let matchedProfile = "Vendor-Katalog";
 
   const credCandidates: Array<{ username: string; password: string } | undefined> = [];
@@ -73,6 +73,29 @@ export async function probeVendorUrls(args: {
       }
       if (!profileHit) {
         log.push("Hikvision: DeviceInfo nicht erkannt, bekannte ISAPI Stream/Snapshot-Pfade werden trotzdem geprüft.");
+      }
+    }
+
+    if (profile.id === "dlink") {
+      for (const cred of credCandidates) {
+        const dlinkInfo = await probeDlinkCommonInfo({
+          httpBase,
+          timeoutMs: args.timeoutMs,
+          credentials: cred,
+          signal: args.signal,
+          log
+        });
+        if (dlinkInfo.exists) {
+          profileHit = true;
+          matchedProfile = profile.label;
+          if (cred) workingCred = cred;
+          deviceInformation = {
+            manufacturer: "D-Link",
+            model: dlinkInfo.model,
+            hostname: dlinkInfo.hostname
+          };
+          break;
+        }
       }
     }
 
@@ -138,7 +161,7 @@ export async function probeVendorUrls(args: {
 
     const hasRtspOrOnvifPort = Boolean(
       args.result.rtsp?.port ||
-        args.result.openTcpPorts?.some((p) => [554, 8554, 8899].includes(p))
+        args.result.openTcpPorts?.some((p) => [554, 8554, 10554, 8555, 8899, 19443].includes(p))
     );
     const shouldProbeRtsp = profileHit || hasVendorHint || args.result.rtsp?.ok || hasRtspOrOnvifPort;
     for (const candidate of shouldProbeRtsp ? profile.rtsp.slice(0, 2) : []) {
@@ -155,11 +178,18 @@ export async function probeVendorUrls(args: {
         signal: args.signal
       });
       log.push(...(rtsp.log ?? []).slice(0, 8));
-      if (rtsp.ok) {
+      const rtspAuthDetected =
+        !rtsp.ok &&
+        rtsp.statusLine?.startsWith("RTSP/") &&
+        (rtsp.statusLine.includes(" 401 ") || rtsp.statusLine.includes(" 403 ")) &&
+        !rtsp.statusLine.toLowerCase().includes("airtunes") &&
+        profile.id !== "generic";
+      if (rtsp.ok || rtspAuthDetected) {
         rtspUris.push(rtsp.uriTried ?? url);
         profileHit = true;
-        if (rtsp.credentials) workingCred = rtsp.credentials;
-        log.push(`RTSP OK: ${rtsp.uriTried ?? url}`);
+        if (rtsp.ok && rtsp.credentials) workingCred = rtsp.credentials;
+        log.push(`${rtsp.ok ? "RTSP OK" : "RTSP Stream erkannt (Zugangsdaten nötig)"}: ${rtsp.uriTried ?? url}`);
+        if (rtspAuthDetected) break;
       }
     }
 
@@ -216,11 +246,23 @@ function chooseProfiles(
     return byIds(["tapo", "sonoff", "wansview", "hikvision", "reolink", "generic"]);
   }
 
+  if (xaddrText.includes(":19443/") || result.openTcpPorts?.includes(19443)) {
+    return byIds(["sonoff", "tapo", "xiongmai", "hisilicon", "generic"]);
+  }
+
+  // Pure HTTP camera (e.g. legacy D-Link DCS-930L/932L/5020L with port 80/8080 open and no RTSP/ONVIF port)
+  const hasRtspPort = Boolean(
+    result.rtsp?.port || result.openTcpPorts?.some((p) => [554, 8554, 10554, 8555].includes(p))
+  );
+  if (!hasRtspPort) {
+    return byIds(["dlink", "foscam", "axis", "hisilicon", "wansview", "dahua", "hikvision", "reolink", "generic"]);
+  }
+
   if (xaddrText.includes(":8000/")) {
     return byIds(["reolink", "hikvision", "dahua", "axis", "uniview", "geutebrueck", "generic"]);
   }
 
-  return byIds(["hikvision", "reolink", "dahua", "xiongmai", "hisilicon", "tapo", "sonoff", "wansview", "axis", "uniview", "geutebrueck", "foscam", "generic"]);
+  return byIds(["hikvision", "reolink", "dahua", "dlink", "sonoff", "xiongmai", "hisilicon", "tapo", "wansview", "axis", "uniview", "geutebrueck", "foscam", "generic"]);
 }
 
 function byIds(ids: string[]) {
@@ -282,6 +324,11 @@ async function probeHttpUrl(args: {
   // Signature check: does the HTTP response show evidence of being an IP camera daemon?
   const vendorVerified =
     server.includes("webs") ||
+    server.includes("alphapd") ||
+    server.includes("boa") ||
+    server.includes("goahead") ||
+    server.includes("d-link") ||
+    server.includes("dcs-") ||
     server.includes("hikvision") ||
     server.includes("dh_web") ||
     server.includes("dahua") ||
@@ -291,6 +338,10 @@ async function probeHttpUrl(args: {
     server.includes("ipc") ||
     server.includes("uc-httpd") ||
     www.includes("ip camera") ||
+    www.includes("dcs-") ||
+    www.includes("d-link") ||
+    www.includes("netcam") ||
+    www.includes("network camera") ||
     www.includes("isapi") ||
     www.includes("dahua") ||
     www.includes("axis");
@@ -319,6 +370,55 @@ async function probeHttpUrl(args: {
 
 function vendorManufacturer(label: string): string {
   return label.split("/")[0]?.trim() || label;
+}
+
+async function probeDlinkCommonInfo(args: {
+  httpBase: string;
+  timeoutMs: number;
+  credentials?: { username: string; password: string };
+  signal?: AbortSignal;
+  log: string[];
+}): Promise<{ exists: boolean; model?: string; hostname?: string }> {
+  const url = `${args.httpBase}/common/info.cgi`;
+  args.log.push(`D-Link info probe: ${url}`);
+  try {
+    const res = await fetchWithDigestAuth({
+      url,
+      method: "GET",
+      timeoutMs: Math.min(Math.max(args.timeoutMs, 600), 1200),
+      credentials: args.credentials,
+      signal: args.signal,
+      fastMode: false,
+      headers: {
+        accept: "text/plain,*/*;q=0.8",
+        "user-agent": "ONVIFscanner/0.1"
+      }
+    });
+    args.log.push(`D-Link info HTTP ${res.status}: ${url}`);
+    const www = (res.headers.get("www-authenticate") ?? "").toLowerCase();
+    const server = (res.headers.get("server") ?? "").toLowerCase();
+    const realmMatch = /realm="([^"]+)"/i.exec(res.headers.get("www-authenticate") ?? "");
+    const realm = realmMatch?.[1]?.trim();
+
+    if (res.ok) {
+      const text = await res.text();
+      if (text.includes("model=") || text.includes("brand=D-Link") || text.includes("DCS-")) {
+        const model = /^model=(.+)$/m.exec(text)?.[1]?.trim();
+        const name = /^name=(.+)$/m.exec(text)?.[1]?.trim();
+        return { exists: true, model, hostname: name };
+      }
+    }
+
+    if ((res.status === 401 || res.status === 403) && (www.includes("dcs-") || www.includes("d-link") || server.includes("alphapd"))) {
+      return {
+        exists: true,
+        model: realm && realm.toUpperCase().startsWith("DCS-") ? realm : undefined
+      };
+    }
+    return { exists: false };
+  } catch {
+    return { exists: false };
+  }
 }
 
 async function probeHikvisionDeviceInfo(args: {

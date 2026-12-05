@@ -6,7 +6,7 @@ import type { Credentials, ScanResult, ScanRequest, ScanResponse } from "@/lib/t
 import { loadWallData, saveWallData, upsertWallCameras, wallCameraFromScan, type WallCamera } from "@/lib/cameraWall";
 import { useToast } from "@/components/ToastProvider";
 
-const defaultPorts = "80,443,554,2020,5000,8000,8080,8554,8899";
+const defaultPorts = "80,443,554,2020,5000,8000,8080,8081,8554,8899,10554,19443";
 function parsePorts(input: string): number[] {
   const ports = input
     .split(",")
@@ -116,6 +116,8 @@ export default function HomePage() {
   const [savedCameraIps, setSavedCameraIps] = useState<Set<string>>(new Set());
   const [recordingCameraIps, setRecordingCameraIps] = useState<Set<string>>(new Set());
   const [hiddenExistingCount, setHiddenExistingCount] = useState(0);
+  const [showSavedCameras, setShowSavedCameras] = useState(false);
+  const [rawScanData, setRawScanData] = useState<ScanResponse | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [scanStatus, setScanStatus] = useState<string | null>(null);
@@ -621,6 +623,7 @@ export default function HomePage() {
     setScanStatus("Scan startet…");
     setScanProgress(null);
     setData(null);
+    setRawScanData(null);
     setExpandedIps({});
     hiddenExistingIpsRef.current = new Set();
     setHiddenExistingCount(0);
@@ -641,12 +644,12 @@ export default function HomePage() {
         setHiddenExistingCount(hiddenExistingIpsRef.current.size);
       }
     };
-    const onlyNewCameras = (response: ScanResponse): ScanResponse => ({
+    const filterScanResponse = (response: ScanResponse, includeSaved: boolean): ScanResponse => ({
       ...response,
       results: response.results.filter((result) => {
         if (!isExistingCamera(result)) return true;
         hideExistingCamera(result);
-        return false;
+        return includeSaved;
       })
     });
 
@@ -714,9 +717,23 @@ export default function HomePage() {
                 const event = JSON.parse(line.slice(6));
                 if (event.type === "item" && event.item?.ip) {
                   const item: ScanResult = event.item;
-                  if (isExistingCamera(item)) {
+                  setRawScanData((prevRaw) => {
+                    const existingRaw = prevRaw?.results ? [...prevRaw.results] : [];
+                    const rIdx = existingRaw.findIndex((x) => x.ip === item.ip);
+                    if (rIdx >= 0) existingRaw[rIdx] = { ...existingRaw[rIdx], ...item };
+                    else existingRaw.push(item);
+                    return {
+                      meta: prevRaw?.meta ?? { mode: "auto", startedAt: new Date().toISOString(), durationMs: 0 },
+                      results: existingRaw,
+                      warnings: prevRaw?.warnings
+                    };
+                  });
+                  if (isExistingCamera(item) && !showSavedCameras) {
                     hideExistingCamera(item);
                     continue;
+                  }
+                  if (isExistingCamera(item)) {
+                    hideExistingCamera(item);
                   }
                   setData((prev) => {
                     const existingResults = prev?.results ? [...prev.results] : [];
@@ -749,7 +766,8 @@ export default function HomePage() {
                     setScanStatus(event.message);
                   }
                 } else if (event.type === "result") {
-                  const filteredResult = onlyNewCameras(event.result);
+                  setRawScanData(event.result);
+                  const filteredResult = filterScanResponse(event.result, showSavedCameras);
                   setData(filteredResult);
                   indexResultsForThumbs(filteredResult);
                   enqueueInitialThumbs(filteredResult);
@@ -765,7 +783,8 @@ export default function HomePage() {
       } else {
         const json = (await res.json().catch(() => ({}))) as ScanResponse;
         if (!res.ok) throw new Error(json.error ?? "Scan fehlgeschlagen.");
-        const filteredResult = onlyNewCameras(json);
+        setRawScanData(json);
+        const filteredResult = filterScanResponse(json, showSavedCameras);
         setData(filteredResult);
         indexResultsForThumbs(filteredResult);
         enqueueInitialThumbs(filteredResult);
@@ -1270,9 +1289,38 @@ export default function HomePage() {
                   </>
                 ) : null}
                 {hiddenExistingCount > 0 ? (
-                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 px-3 py-1.5 text-xs font-semibold text-slate-300">
-                    ✓ {hiddenExistingCount} bereits gespeichert und ausgeblendet
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextVal = !showSavedCameras;
+                      setShowSavedCameras(nextVal);
+                      if (rawScanData) {
+                        const isExisting = (result: ScanResult) =>
+                          scanResultIdentityKeys(result).some((key) => savedCameraIdentityKeysRef.current.has(key));
+                        const updated: ScanResponse = {
+                          ...rawScanData,
+                          results: nextVal
+                            ? rawScanData.results
+                            : rawScanData.results.filter((r) => !isExisting(r))
+                        };
+                        setData(updated);
+                        indexResultsForThumbs(updated);
+                        if (includeThumbnails && !thumbnailsOnExpandOnly) {
+                          for (const r of updated.results.slice(0, 12)) enqueueThumb(r.ip);
+                        }
+                      }
+                    }}
+                    className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      showSavedCameras
+                        ? "border-indigo-400/40 bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/30"
+                        : "border-slate-600/40 bg-slate-800/50 text-slate-300 hover:border-slate-500 hover:text-white"
+                    }`}
+                    title="Klicken, um bereits gespeicherte Kameras ein- oder auszublenden"
+                  >
+                    {showSavedCameras
+                      ? `✓ ${hiddenExistingCount} gespeicherte eingeblendet (ausblenden)`
+                      : `👁️ ${hiddenExistingCount} bereits gespeichert (einblenden)`}
+                  </button>
                 ) : null}
                 <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.1)]">
                   <span className={`w-1.5 h-1.5 rounded-full ${loading ? "bg-amber-400 animate-ping" : "bg-emerald-400 animate-pulse"}`}></span>
@@ -1315,9 +1363,27 @@ export default function HomePage() {
                       : "Alle gefundenen Kameras sind bereits gespeichert oder im gewählten Bereich wurde keine neue Kamera erkannt."}
                 </div>
                 {hiddenExistingCount > 0 ? (
-                  <Link href="/monitore" className="mt-4 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10">
-                    Gespeicherte Kameras unter Monitore ansehen
-                  </Link>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSavedCameras(true);
+                        if (rawScanData) {
+                          setData(rawScanData);
+                          indexResultsForThumbs(rawScanData);
+                          if (includeThumbnails && !thumbnailsOnExpandOnly) {
+                            for (const r of rawScanData.results.slice(0, 12)) enqueueThumb(r.ip);
+                          }
+                        }
+                      }}
+                      className="cursor-pointer rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-4 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25"
+                    >
+                      👁️ Alle {hiddenExistingCount} erkannten Kameras trotzdem anzeigen
+                    </button>
+                    <Link href="/monitore" className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10">
+                      Unter Monitore ansehen
+                    </Link>
+                  </div>
                 ) : null}
               </div>
             ) : viewMode === "grid" ? (
