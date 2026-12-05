@@ -5,6 +5,12 @@ const nextConfig = {
   // Use separate build dirs to avoid dev/build cache corruption.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   outputFileTracing: false,
+  eslint: {
+    ignoreDuringBuilds: process.env.NEXT_SKIP_BUILD_CHECKS === "true",
+  },
+  typescript: {
+    ignoreBuildErrors: process.env.NEXT_SKIP_BUILD_CHECKS === "true",
+  },
   async headers() {
     return [
       // Keep long-term caching for build artifacts.

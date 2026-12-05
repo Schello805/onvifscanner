@@ -24,7 +24,9 @@ export function VersionStatus(props: { currentVersion: string }) {
   const [copied, setCopied] = useState(false);
   const [selectedRollbackVersion, setSelectedRollbackVersion] = useState("");
   const [updating, setUpdating] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [updateMessage, setUpdateMessage] = useState("");
+  const [updatePercent, setUpdatePercent] = useState(5);
   const containerRef = useRef<HTMLSpanElement>(null);
   const updateMonitorRef = useRef<AbortController | null>(null);
 
@@ -110,6 +112,19 @@ export function VersionStatus(props: { currentVersion: string }) {
     return cleanCurrent !== cleanV;
   });
 
+  function estimateProgressPercent(logText: string, offline: boolean, count: number): number {
+    if (offline) return 92;
+    const lower = logText.toLowerCase();
+    if (lower.includes("[5/5]") || lower.includes("aktiviere neue version") || lower.includes("starte dienst neu")) return 88;
+    if (lower.includes("generating static pages") || lower.includes("finalizing page")) return 80;
+    if (lower.includes("compiled successfully")) return 72;
+    if (lower.includes("[4/5]") || lower.includes("kompiliere") || lower.includes("production build")) return 52;
+    if (lower.includes("[3/5]") || lower.includes("datenbank")) return 35;
+    if (lower.includes("[2/5]") || lower.includes("abhängigkeiten") || lower.includes("npm")) return 22;
+    if (lower.includes("[1/5]") || lower.includes("github")) return 12;
+    return Math.min(45, 8 + count * 3);
+  }
+
   async function waitForUpdatedServer(controller: AbortController, expectedVersion?: string) {
     const deadline = Date.now() + 10 * 60 * 1000;
     let serverWasOffline = false;
@@ -117,17 +132,17 @@ export function VersionStatus(props: { currentVersion: string }) {
     let checkCount = 0;
 
     while (!controller.signal.aborted && Date.now() < deadline) {
-      await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+      await new Promise((resolve) => window.setTimeout(resolve, serverWasOffline ? 1_000 : 1_500));
       if (controller.signal.aborted) return;
       checkCount += 1;
 
       const requestController = new AbortController();
       const abortRequest = () => requestController.abort();
       controller.signal.addEventListener("abort", abortRequest, { once: true });
-      const requestTimeout = window.setTimeout(() => requestController.abort(), 4_000);
+      const requestTimeout = window.setTimeout(() => requestController.abort(), 3_000);
 
       try {
-        const response = await fetch(`/api/version?update=${Date.now()}`, {
+        const response = await fetch(`/api/version?local=1&update=${Date.now()}`, {
           cache: "no-store",
           headers: { "cache-control": "no-cache" },
           signal: requestController.signal,
@@ -137,13 +152,14 @@ export function VersionStatus(props: { currentVersion: string }) {
         const versionChanged = version.currentVersion !== props.currentVersion;
 
         if (versionChanged || (expectedVersion && version.currentVersion.includes(expectedVersion.replace(/^v/i, "")))) {
-          setUpdateMessage(`Version ${version.currentVersion} ist bereit. Seite wird geladen…`);
-          window.setTimeout(() => window.location.reload(), 700);
+          setUpdatePercent(100);
+          setUpdateMessage(`Version v${version.currentVersion} ist bereit! Lade neu…`);
+          window.setTimeout(() => window.location.reload(), 350);
           return;
         }
 
-        // Periodically check update log for live progress
-        if (checkCount % 2 === 0 && !serverWasOffline) {
+        // Check update log for live step progress while app continues running online
+        if (!serverWasOffline) {
           try {
             const updateStatusRes = await fetch(`/api/update?ts=${Date.now()}`, {
               cache: "no-store",
@@ -152,12 +168,28 @@ export function VersionStatus(props: { currentVersion: string }) {
             if (updateStatusRes.ok) {
               const statusData = (await updateStatusRes.json()) as { isRunning?: boolean; lastLog?: string };
               if (statusData.lastLog) {
+                setUpdatePercent((prev) => Math.max(prev, estimateProgressPercent(statusData.lastLog!, false, checkCount)));
                 const lines = statusData.lastLog.split("\n").map((l) => l.trim()).filter(Boolean);
                 const lastLine = lines[lines.length - 1];
                 if (lastLine) {
-                  // Clean ANSI color codes from terminal log
-                  const cleanText = lastLine.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, "").slice(0, 85);
+                  const cleanText = lastLine.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, "").slice(0, 90);
                   if (cleanText) setUpdateMessage(cleanText);
+                }
+                if (statusData.isRunning === false && checkCount > 4) {
+                  const lowerLog = statusData.lastLog.toLowerCase();
+                  if (lowerLog.includes("[error]") || lowerLog.includes("fehlgeschlagen")) {
+                    setUpdating(false);
+                    setRestarting(false);
+                    setOpen(true);
+                    return;
+                  }
+                  if (lowerLog.includes("already current") || lowerLog.includes("bereits aktuell")) {
+                    setUpdating(false);
+                    setRestarting(false);
+                    setUpdateMessage("");
+                    window.location.reload();
+                    return;
+                  }
                 }
               }
             }
@@ -166,19 +198,22 @@ export function VersionStatus(props: { currentVersion: string }) {
 
         if (serverWasOffline) {
           consecutiveSuccessfulChecks += 1;
-          setUpdateMessage("Dienst ist wieder erreichbar. Version wird geprüft…");
-          if (consecutiveSuccessfulChecks >= 3) {
-            window.location.reload();
+          setUpdatePercent(98);
+          setUpdateMessage("Dienst ist wieder online – Oberfläche wird aktualisiert…");
+          if (consecutiveSuccessfulChecks >= 1) {
+            window.setTimeout(() => window.location.reload(), 300);
             return;
           }
         } else if (checkCount <= 2) {
-          setUpdateMessage("App wird gebaut und neu gestartet…");
+          setUpdateMessage("Update wird im Hintergrund vorbereitet…");
         }
       } catch {
         if (!controller.signal.aborted) {
           serverWasOffline = true;
+          setRestarting(true);
           consecutiveSuccessfulChecks = 0;
-          setUpdateMessage("App wird aktualisiert und neu gestartet…");
+          setUpdatePercent(92);
+          setUpdateMessage("Neustart auf neue Version läuft (wenige Sekunden)…");
         }
       } finally {
         window.clearTimeout(requestTimeout);
@@ -188,6 +223,7 @@ export function VersionStatus(props: { currentVersion: string }) {
 
     if (!controller.signal.aborted) {
       setUpdating(false);
+      setRestarting(false);
       setOpen(true);
       setUpdateMessage("Der Vorgang dauert ungewöhnlich lange. Bitte Status oder Terminal-Log prüfen.");
     }
@@ -195,7 +231,9 @@ export function VersionStatus(props: { currentVersion: string }) {
 
   async function executeUpdateOrRollback(targetVersion?: string) {
     setUpdating(true);
-    setUpdateMessage(targetVersion ? `Rollback auf ${targetVersion} startet...` : "Update startet...");
+    setRestarting(false);
+    setUpdatePercent(6);
+    setUpdateMessage(targetVersion ? `Rollback auf ${targetVersion} startet…` : "Update startet im Hintergrund…");
     try {
       const res = await fetch("/api/update", {
         method: "POST",
@@ -387,16 +425,45 @@ export function VersionStatus(props: { currentVersion: string }) {
       </div>
 
       {updating ? (
-        <span className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/95 px-6 backdrop-blur-md">
-          <span className="flex w-full max-w-sm flex-col items-center rounded-2xl border border-cyan-400/20 bg-slate-900/95 p-6 text-center shadow-2xl shadow-black/70">
-            <span className="h-12 w-12 animate-spin rounded-full border-4 border-slate-700 border-b-cyan-400" />
-            <span className="mt-5 text-lg font-bold text-white">Vorgang läuft</span>
-            <span className="mt-2 text-sm leading-relaxed text-slate-300">{updateMessage}</span>
-            <span className="mt-4 text-[11px] leading-relaxed text-slate-500">
-              Diese Seite geöffnet lassen. Sie lädt nach dem Neustart automatisch neu.
+        restarting ? (
+          <span className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/90 px-6 backdrop-blur-md">
+            <span className="flex w-full max-w-sm flex-col items-center rounded-2xl border border-cyan-400/25 bg-slate-900/95 p-6 text-center shadow-2xl shadow-black/70">
+              <span className="h-11 w-11 animate-spin rounded-full border-4 border-slate-700 border-b-cyan-400" />
+              <span className="mt-4 text-base font-bold text-white">Dienst startet neu…</span>
+              <span className="mt-1.5 text-xs leading-relaxed text-slate-300">{updateMessage}</span>
+              <span className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <span
+                  className="block h-full rounded-full bg-cyan-400 transition-all duration-300"
+                  style={{ width: `${updatePercent}%` }}
+                />
+              </span>
             </span>
           </span>
-        </span>
+        ) : (
+          <span className="fixed bottom-4 right-4 z-[200] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-2xl border border-cyan-400/30 bg-slate-900/95 p-3.5 text-left shadow-2xl shadow-black/80 backdrop-blur-md">
+            <span className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-xs font-bold text-white">
+                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-600 border-b-cyan-400" />
+                Hintergrund-Update läuft ({updatePercent}%)
+              </span>
+              <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">
+                Live aktiv
+              </span>
+            </span>
+            <span className="truncate text-[11px] text-slate-300" title={updateMessage}>
+              {updateMessage}
+            </span>
+            <span className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <span
+                className="block h-full rounded-full bg-cyan-400 transition-all duration-500"
+                style={{ width: `${updatePercent}%` }}
+              />
+            </span>
+            <span className="text-[10px] leading-tight text-slate-400">
+              Du kannst Kameras weiter nutzen – Neustart erfolgt erst ganz am Ende automatisch.
+            </span>
+          </span>
+        )
       ) : null}
     </span>
   );

@@ -46,8 +46,24 @@ async function fetchAvailableTags(): Promise<string[]> {
   }
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   const currentVersion = pkg.version;
+  const reqUrl = new URL(req.url);
+
+  // Fast local-only probe used during update/restart polling (avoids external GitHub calls)
+  if (reqUrl.searchParams.get("local") === "1") {
+    return NextResponse.json(
+      {
+        currentVersion,
+        updateAvailable: false,
+        repoUrl,
+        updateCommand: "",
+        checkedAt: new Date().toISOString(),
+      },
+      { status: 200, headers: noCacheHeaders() }
+    );
+  }
+
   const availableVersions = await fetchAvailableTags();
 
   try {

@@ -68,7 +68,7 @@
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 4000);
       try {
-        const response = await fetch('/api/version?update=' + Date.now(), {
+        const response = await fetch('/api/version?local=1&update=' + Date.now(), {
           cache: 'no-store',
           headers: { 'cache-control': 'no-cache' },
           signal: controller.signal
@@ -76,7 +76,7 @@
         if (!response.ok) throw new Error('HTTP ' + response.status);
         successfulChecks += 1;
         status.textContent = 'Dienst ist wieder erreichbar. Oberfläche wird geladen…';
-        if (successfulChecks >= 2) window.location.replace('/?updated=' + Date.now());
+        if (successfulChecks >= 1) window.location.replace('/?updated=' + Date.now());
       } catch (error) {
         successfulChecks = 0;
         status.textContent = 'Update läuft. Der automatische Neustart wird abgewartet…';

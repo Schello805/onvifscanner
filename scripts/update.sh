@@ -73,13 +73,15 @@ if [[ -f "data/onvifscanner.db" ]]; then
 fi
 
 # 5. Pull latest changes or checkout requested version from GitHub
-log_step "Lade Änderungen und Tags von GitHub herunter…"
-git fetch --all --tags --prune
-
+STATE_DIR="data/.update-state"
+mkdir -p "$STATE_DIR"
+log_step "Lade Änderungen von GitHub herunter…"
 if [[ -n "$TARGET_VERSION" ]]; then
+  git fetch --tags --prune origin
   log_step "Schalte um auf Zielversion / Tag: ${TARGET_VERSION}..."
   git checkout -f "${TARGET_VERSION}"
 else
+  git fetch --prune origin "${CURRENT_BRANCH}" || git fetch --all --tags --prune
   REMOTE_BRANCH="origin/${CURRENT_BRANCH}"
   if git rev-parse --verify "${REMOTE_BRANCH}" >/dev/null 2>&1; then
     git checkout -B "${CURRENT_BRANCH}" "${REMOTE_BRANCH}"
@@ -93,7 +95,35 @@ fi
 NEW_COMMIT="$(git rev-parse --short HEAD)"
 log_ok "Projekt aktualisiert auf Commit / Tag: ${NEW_COMMIT}"
 
-# 6. Install / Update Node.js dependencies
+# 6. Check dependency & schema hashes before stopping services
+DEP_HASH=""
+if [[ -f "package-lock.json" ]] && command -v node >/dev/null 2>&1; then
+  DEP_HASH="$(node -e '
+    const fs = require("fs");
+    const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+    delete lock.name; delete lock.version;
+    if (lock.packages?.[""]) { delete lock.packages[""].name; delete lock.packages[""].version; }
+    process.stdout.write(JSON.stringify({ d: pkg.dependencies, dev: pkg.devDependencies, opt: pkg.optionalDependencies, lock }));
+  ' | shasum -a 256 2>/dev/null | awk '{print $1}' || true)"
+fi
+DEP_MARKER="$STATE_DIR/dependencies.sha256"
+PREV_DEP_HASH="$(cat "$DEP_MARKER" 2>/dev/null || true)"
+
+SCHEMA_HASH="$(shasum -a 256 prisma/schema.prisma 2>/dev/null | awk '{print $1}' || sha256sum prisma/schema.prisma 2>/dev/null | awk '{print $1}' || true)"
+SCHEMA_MARKER="$STATE_DIR/prisma-schema.sha256"
+PREV_SCHEMA_HASH="$(cat "$SCHEMA_MARKER" 2>/dev/null || true)"
+
+NEEDS_DEPS=true
+if [[ -n "$DEP_HASH" && "$DEP_HASH" == "$PREV_DEP_HASH" && -x "node_modules/.bin/next" && -x "node_modules/.bin/prisma" ]]; then
+  NEEDS_DEPS=false
+fi
+
+NEEDS_SCHEMA=true
+if [[ -n "$SCHEMA_HASH" && "$SCHEMA_HASH" == "$PREV_SCHEMA_HASH" ]]; then
+  NEEDS_SCHEMA=false
+fi
+
 RESTART_SYSTEMD=false
 RESTART_PM2=false
 run_systemctl() {
@@ -106,33 +136,78 @@ run_systemctl() {
     return 1
   fi
 }
+
+SYSTEMD_ACTIVE=false
 if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet onvifscanner.service 2>/dev/null; then
-  log_warn "Stoppe onvifscanner.service vor Paketinstallation/Build; Aufnahme pausiert bis zum Neustart."
-  run_systemctl stop onvifscanner.service
+  SYSTEMD_ACTIVE=true
   RESTART_SYSTEMD=true
 fi
+PM2_ACTIVE=false
 if command -v pm2 >/dev/null 2>&1 && pm2 describe onvifscanner >/dev/null 2>&1; then
-  log_warn "Stoppe PM2-Prozess vor Paketinstallation/Build; Aufnahme pausiert bis zum Neustart."
-  pm2 stop onvifscanner
+  PM2_ACTIVE=true
   RESTART_PM2=true
 fi
-log_step "Aktualisiere npm-Pakete…"
-if [[ -f "package-lock.json" ]]; then
-  npm ci --no-audit || npm install --no-audit
+
+# Only stop before build if dependencies or DB schema changed; otherwise stage build online!
+STAGE_ONLINE=false
+if [[ "$NEEDS_DEPS" == "false" && "$NEEDS_SCHEMA" == "false" ]]; then
+  STAGE_ONLINE=true
 else
-  npm install --no-audit
+  if [[ "$SYSTEMD_ACTIVE" == "true" ]]; then
+    log_warn "Stoppe onvifscanner.service vor Paketinstallation/Schema-Update…"
+    run_systemctl stop onvifscanner.service
+  fi
+  if [[ "$PM2_ACTIVE" == "true" ]]; then
+    log_warn "Stoppe PM2-Prozess vor Paketinstallation/Schema-Update…"
+    pm2 stop onvifscanner
+  fi
 fi
-log_ok "Abhängigkeiten erfolgreich aktualisiert."
+
+if [[ "$NEEDS_DEPS" == "false" ]]; then
+  log_ok "npm-Pakete unverändert (übersprungen)."
+else
+  log_step "Aktualisiere npm-Pakete…"
+  if [[ -f "package-lock.json" ]]; then
+    NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false npm ci --prefer-offline || NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false npm install --prefer-offline
+  else
+    NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false npm install --prefer-offline
+  fi
+  [[ -n "$DEP_HASH" ]] && printf '%s\n' "$DEP_HASH" >"$DEP_MARKER"
+  log_ok "Abhängigkeiten erfolgreich aktualisiert."
+fi
 
 # 7. Update Database Schema
-log_step "Aktualisiere Datenbank-Schema..."
-npx prisma generate
-npx prisma db push --accept-data-loss || true
-log_ok "Datenbank-Schema aktualisiert."
+if [[ "$NEEDS_SCHEMA" == "false" && "$NEEDS_DEPS" == "false" ]]; then
+  log_ok "Datenbank-Schema unverändert (übersprungen)."
+elif [[ "$NEEDS_SCHEMA" == "false" ]]; then
+  log_step "Generiere Prisma-Client..."
+  npx prisma generate
+else
+  log_step "Aktualisiere Datenbank-Schema..."
+  npx prisma generate
+  npx prisma db push --accept-data-loss || true
+  [[ -n "$SCHEMA_HASH" ]] && printf '%s\n' "$SCHEMA_HASH" >"$SCHEMA_MARKER"
+  log_ok "Datenbank-Schema aktualisiert."
+fi
 
 # 8. Build Next.js Application
-log_step "Erstelle Next.js Production Build…"
-npm run build
+if [[ "$STAGE_ONLINE" == "true" ]]; then
+  log_step "Erstelle Next.js Production Build im Hintergrund (ohne Ausfallzeit)…"
+  NEXT_SKIP_BUILD_CHECKS=true BUILD_STAGE_ONLY=true npm run build
+  if [[ "$SYSTEMD_ACTIVE" == "true" ]]; then
+    run_systemctl stop onvifscanner.service
+  fi
+  if [[ "$PM2_ACTIVE" == "true" ]]; then
+    pm2 stop onvifscanner
+  fi
+  rm -rf .next-prev
+  [[ -d ".next" ]] && mv .next .next-prev
+  mv .next-staging .next
+  rm -rf .next-prev
+else
+  log_step "Erstelle Next.js Production Build…"
+  NEXT_SKIP_BUILD_CHECKS=true npm run build
+fi
 log_ok "Build erfolgreich abgeschlossen."
 
 # 8. Restart background service if systemd is present

@@ -78,6 +78,16 @@ if [[ -f "$APP_DIR/data/onvifscanner.db" ]]; then
   ls -1t "$APP_DIR/data"/onvifscanner.db.backup-[0-9]* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/null || true
 fi
 
+# Fast ownership fix: skip data/recordings and node_modules (can contain 100k+ files on NAS/bind mounts!)
+ensure_app_ownership() {
+  chown "$APP_USER:$APP_USER" "$APP_DIR" 2>/dev/null || true
+  find "$APP_DIR" -mindepth 1 -maxdepth 2 \
+    -not -path "$APP_DIR/data/recordings*" \
+    -not -path "$APP_DIR/node_modules*" \
+    \( -not -user "$APP_USER" -o -not -group "$APP_USER" \) \
+    -exec chown -R "$APP_USER:$APP_USER" {} + 2>/dev/null || true
+}
+
 previous_commit=""
 if [[ ! -d "$APP_DIR/.git" ]]; then
   echo "No git repo found in $APP_DIR. Installing fresh..." >&2
@@ -90,14 +100,16 @@ if [[ ! -d "$APP_DIR/.git" ]]; then
     runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}'; git -C '$APP_DIR' checkout -f main"
   fi
 else
-  chown -R "$APP_USER:$APP_USER" "$APP_DIR" || true
+  ensure_app_ownership
+  echo "[1/5] Lade neuen Stand von GitHub herunter..."
   previous_commit="$(runuser -u "$APP_USER" -- git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || echo "")"
-  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}'; git -C '$APP_DIR' fetch --all --tags --prune"
   if [[ -n "${TARGET_VERSION:-}" ]]; then
+    runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}'; git -C '$APP_DIR' fetch --tags --prune origin"
     echo "Führe Rollback / Wechsel auf Version '$TARGET_VERSION' durch..."
     runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}'; git -C '$APP_DIR' checkout -f '$TARGET_VERSION'"
     FORCE_REBUILD=true
   else
+    runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}'; git -C '$APP_DIR' fetch --prune origin main"
     # Zuverlässig auf origin/main synchronisieren (verhindert Fast-Forward- und Merge-Konflikte)
     runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}'; git -C '$APP_DIR' checkout -B main origin/main"
     runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}'; git -C '$APP_DIR' reset --hard origin/main"
@@ -105,7 +117,7 @@ else
 fi
 current_commit="$(runuser -u "$APP_USER" -- git -C "$APP_DIR" rev-parse HEAD)"
 
-chown -R "$APP_USER:$APP_USER" "$APP_DIR"
+ensure_app_ownership
 install -d -o "$APP_USER" -g "$APP_USER" "$APP_DIR/data/motion-buffer"
 install -d -o "$APP_USER" -g "$APP_USER" "$APP_DIR/data/motion-staging"
 install -d -o "$APP_USER" -g "$APP_USER" "$APP_DIR/data/playback-cache"
@@ -168,12 +180,9 @@ if [[ -f "$ENV_FILE" ]] && ! grep -q '^TZ=' "$ENV_FILE"; then
 fi
 
 if [[ -n "$previous_commit" && "$previous_commit" == "$current_commit" && "$FORCE_REBUILD" != "true" && "$ENV_CHANGED" != "true" && -f "$APP_DIR/.next/BUILD_ID" && -x "$APP_DIR/mediamtx" ]] && systemctl is-active --quiet onvifscanner.service; then
-  echo "ONVIFscanner is already current; skipping dependencies, build and restart."
+  echo "ONVIFscanner ist bereits aktuell; Build und Neustart werden übersprungen."
   exit 0
 fi
-
-echo "Stopping onvifscanner.service for rebuild..."
-systemctl stop onvifscanner.service || true
 
 dependency_hash="$(node -e '
   const fs = require("fs");
@@ -195,10 +204,38 @@ dependency_hash="$(node -e '
 ' "$APP_DIR/package.json" "$APP_DIR/package-lock.json" | sha256sum | awk '{print $1}')"
 dependency_marker="$state_dir/dependencies.sha256"
 installed_hash="$(cat "$dependency_marker" 2>/dev/null || true)"
-if [[ -x "$APP_DIR/node_modules/.bin/next" && -x "$APP_DIR/node_modules/.bin/prisma" && "$dependency_hash" == "$installed_hash" ]]; then
-  echo "Node dependencies unchanged; skipping npm ci."
+
+schema_hash="$(sha256sum "$APP_DIR/prisma/schema.prisma" | awk '{print $1}')"
+schema_marker="$state_dir/prisma-schema.sha256"
+installed_schema_hash="$(cat "$schema_marker" 2>/dev/null || true)"
+
+NEEDS_DEPS=false
+if [[ ! -x "$APP_DIR/node_modules/.bin/next" || ! -x "$APP_DIR/node_modules/.bin/prisma" || "$dependency_hash" != "$installed_hash" ]]; then
+  NEEDS_DEPS=true
+fi
+
+NEEDS_SCHEMA=false
+if [[ "$schema_hash" != "$installed_schema_hash" ]]; then
+  NEEDS_SCHEMA=true
+fi
+
+# Zero-downtime staging build is safe when RAM >= 1400MB and neither node_modules nor Prisma schema are changing underneath the running server
+total_mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 1024)"
+CAN_STAGE_ONLINE=false
+if [[ "$NEEDS_DEPS" == "false" && "$NEEDS_SCHEMA" == "false" && "$total_mem_mb" -ge 1400 ]]; then
+  CAN_STAGE_ONLINE=true
+fi
+
+if [[ "$CAN_STAGE_ONLINE" == "false" ]]; then
+  echo "[2/5] Stoppe Dienst für Paket-/Schema-Aktualisierung..."
+  systemctl stop onvifscanner.service || true
+fi
+
+if [[ "$NEEDS_DEPS" == "false" ]]; then
+  echo "[2/5] Abhängigkeiten unverändert (npm ci übersprungen)."
 else
-  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR'; cd '$APP_DIR' && (NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false npm ci || NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false npm install)"
+  echo "[2/5] Aktualisiere Node.js-Abhängigkeiten..."
+  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR'; cd '$APP_DIR' && (NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false npm ci --prefer-offline || NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false npm install --prefer-offline)"
   printf '%s\n' "$dependency_hash" >"$dependency_marker"
   chown "$APP_USER:$APP_USER" "$dependency_marker"
   DEPENDENCIES_CHANGED=true
@@ -206,22 +243,19 @@ fi
 
 APP_DIR="$APP_DIR" APP_USER="$APP_USER" bash "$APP_DIR/scripts/debian-lxc/setup-media.sh"
 
-schema_hash="$(sha256sum "$APP_DIR/prisma/schema.prisma" | awk '{print $1}')"
-schema_marker="$state_dir/prisma-schema.sha256"
-installed_schema_hash="$(cat "$schema_marker" 2>/dev/null || true)"
-if [[ "$schema_hash" != "$installed_schema_hash" ]]; then
+if [[ "$NEEDS_SCHEMA" == "true" ]]; then
+  echo "[3/5] Aktualisiere Datenbank-Schema..."
   runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR'; cd '$APP_DIR' && npx prisma generate && npx prisma db push --accept-data-loss"
   printf '%s\n' "$schema_hash" >"$schema_marker"
   chown "$APP_USER:$APP_USER" "$schema_marker"
 elif [[ "$DEPENDENCIES_CHANGED" == "true" ]]; then
+  echo "[3/5] Generiere Prisma-Client..."
   runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR'; cd '$APP_DIR' && npx prisma generate"
-  echo "Database schema unchanged; skipping Prisma migration."
 else
-  echo "Database schema unchanged; skipping Prisma migration."
+  echo "[3/5] Datenbank-Schema unverändert (übersprungen)."
 fi
 
 # Dynamischer Build-Speicher basierend auf verfügbarem RAM (mindestens 1024MB, bis 2048MB)
-total_mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 1024)"
 build_mem_mb=1024
 if [[ "$total_mem_mb" -ge 2048 ]]; then
   build_mem_mb=1536
@@ -229,7 +263,24 @@ fi
 if [[ "$total_mem_mb" -ge 3500 ]]; then
   build_mem_mb=2048
 fi
-runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR' NODE_OPTIONS='--max-old-space-size=${build_mem_mb}'; cd '$APP_DIR' && npm run build"
+
+if [[ "$CAN_STAGE_ONLINE" == "true" ]]; then
+  echo "[4/5] Kompiliere App im Hintergrund (Aufnahmen & Live-Ansicht laufen weiter)..."
+  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR' NEXT_SKIP_BUILD_CHECKS='true' BUILD_STAGE_ONLY='true' NODE_OPTIONS='--max-old-space-size=${build_mem_mb}'; cd '$APP_DIR' && npm run build"
+  echo "[5/5] Aktiviere neue Version & starte Dienst neu..."
+  systemctl stop onvifscanner.service || true
+  rm -rf "$APP_DIR/.next-prev"
+  if [[ -d "$APP_DIR/.next" ]]; then
+    mv "$APP_DIR/.next" "$APP_DIR/.next-prev"
+  fi
+  mv "$APP_DIR/.next-staging" "$APP_DIR/.next"
+  rm -rf "$APP_DIR/.next-prev"
+else
+  echo "[4/5] Kompiliere Produktions-Build..."
+  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR' NEXT_SKIP_BUILD_CHECKS='true' NODE_OPTIONS='--max-old-space-size=${build_mem_mb}'; cd '$APP_DIR' && npm run build"
+  echo "[5/5] Starte Dienst neu..."
+fi
+
 if [[ "$RUN_NPM_AUDIT" == "true" ]]; then
   echo "Running runtime dependency audit (omit=dev)..."
   runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR'; cd '$APP_DIR' && npm audit --omit=dev || true"
