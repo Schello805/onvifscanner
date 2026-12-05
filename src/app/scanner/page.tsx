@@ -6,7 +6,7 @@ import type { Credentials, ScanResult, ScanRequest, ScanResponse } from "@/lib/t
 import { loadWallData, saveWallData, upsertWallCameras, wallCameraFromScan, type WallCamera } from "@/lib/cameraWall";
 import { useToast } from "@/components/ToastProvider";
 
-const defaultPorts = "80,443,554,8554,8000,8080,8899";
+const defaultPorts = "80,443,554,2020,5000,8000,8080,8554,8899";
 function parsePorts(input: string): number[] {
   const ports = input
     .split(",")
@@ -131,7 +131,7 @@ export default function HomePage() {
   const runNonceRef = useRef(0);
   const activeRunNonceRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const latestResultsRef = useRef<Record<string, { ip: string; urls: string[] }>>({});
+  const latestResultsRef = useRef<Record<string, { ip: string; urls: string[]; credentials?: Credentials }>>({});
   const thumbQueueRef = useRef<string[]>([]);
   const thumbInFlightRef = useRef(0);
   const thumbSuccessRef = useRef(0);
@@ -215,7 +215,7 @@ export default function HomePage() {
   }
 
   function indexResultsForThumbs(json: ScanResponse) {
-    const map: Record<string, { ip: string; urls: string[] }> = {};
+    const map: Record<string, { ip: string; urls: string[]; credentials?: Credentials }> = {};
     for (const r of json.results) {
       const urls = Array.from(
         new Set(
@@ -227,10 +227,14 @@ export default function HomePage() {
             ...(r.vendor?.rtspUris ?? []),
             ...(r.vendor?.httpStreamUris ?? []),
             ...(r.onvif?.rtspUris?.map((u) => u.uri).filter(Boolean) ?? []),
-          ].filter(Boolean)
+          ].filter((u): u is string => Boolean(u) && /^(?:https?|rtsps?):\/\//i.test(u.trim()))
         )
       ).slice(0, 4);
-      map[r.ip] = { ip: r.ip, urls };
+      map[r.ip] = {
+        ip: r.ip,
+        urls,
+        credentials: r.credentials ?? r.onvif?.credentials ?? r.vendor?.credentials ?? r.rtsp?.credentials
+      };
     }
     latestResultsRef.current = map;
   }
@@ -239,15 +243,17 @@ export default function HomePage() {
     if (thumbStopRef.current) return;
     if (thumbnailState[ip] === "loading" || thumbnailState[ip] === "ok") return;
 
-    const urls = getThumbUrlsForIp(ip).slice(0, 4);
+    const indexed = latestResultsRef.current[ip];
+    const urls = (indexed?.urls ?? []).slice(0, 4);
     if (!urls.length) return;
 
     setThumbnailState((prev) => ({ ...prev, [ip]: "loading" }));
     try {
       const ac = new AbortController();
-      const t = window.setTimeout(() => ac.abort(), 3500);
+      const t = window.setTimeout(() => ac.abort(), 4500);
       const camResult = data?.results?.find((r) => r.ip === ip);
       const thumbCreds =
+        indexed?.credentials ??
         camResult?.credentials ??
         (username.trim() || password.trim()
           ? { username: username.trim() || "admin", password }
@@ -259,7 +265,7 @@ export default function HomePage() {
         body: JSON.stringify({
           urls,
           size: 200,
-          timeoutMs: 1500,
+          timeoutMs: 2200,
           fastAuth: true,
           credentials: thumbCreds,
           credentialsList: parsedCredsList.length ? parsedCredsList : undefined
@@ -374,7 +380,7 @@ export default function HomePage() {
     thumbPumpRef.current = true;
 
     const tick = () => {
-      const maxConcurrency = 2;
+      const maxConcurrency = 4;
       while (
         !thumbStopRef.current &&
         thumbInFlightRef.current < maxConcurrency &&
@@ -508,6 +514,8 @@ export default function HomePage() {
     if (!includeThumbnails) return;
     if (thumbStopRef.current) return;
     if (thumbnailState[ip] === "ok" || thumbnailState[ip] === "loading") return;
+    const urls = getThumbUrlsForIp(ip);
+    if (!urls.length) return;
     if (thumbRequestedRef.current.has(ip)) return;
     thumbRequestedRef.current.add(ip);
     if (!thumbQueueRef.current.includes(ip)) thumbQueueRef.current.push(ip);
@@ -518,7 +526,7 @@ export default function HomePage() {
     if (!data?.results?.length) return;
     for (const r of data.results) {
       thumbRequestedRef.current.delete(r.ip);
-      setThumbnailState((prev) => ({ ...prev, [r.ip]: "loading" }));
+      setThumbnailState((prev) => ({ ...prev, [r.ip]: "idle" }));
       enqueueThumb(r.ip);
     }
   }

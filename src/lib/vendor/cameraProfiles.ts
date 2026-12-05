@@ -174,7 +174,7 @@ export const VENDOR_CAMERA_PROFILES: VendorCameraProfile[] = [
   {
     id: "xiongmai",
     label: "Xiongmai / XMeye / NetSurveillance",
-    match: ["xiongmai", "xmeye", "netsurveillance", "ipc", "hi35", "sofia", "besder", "hiseeu", "ctronics", "srihome", "anran", "zosi"],
+    match: ["xiongmai", "xmeye", "netsurveillance", "ipc", "hi35", "sofia", "besder", "hiseeu", "ctronics", "srihome", "anran", "zosi", "xm530", "h264"],
     rtsp: [
       { label: "RTSP Main (XMeye)", path: "/user=admin&password=&channel=1&stream=0.sdp?" },
       { label: "RTSP Sub (XMeye)", path: "/user=admin&password=&channel=1&stream=1.sdp?" },
@@ -184,8 +184,54 @@ export const VENDOR_CAMERA_PROFILES: VendorCameraProfile[] = [
     ],
     httpStream: [],
     snapshot: [
-      { label: "Snapshot CGI", path: "/webcapture.jpg?command=snap&channel=1" },
+      { label: "Snapshot CGI Ch0", path: "/webcapture.jpg?command=snap&channel=0" },
+      { label: "Snapshot CGI Ch1", path: "/webcapture.jpg?command=snap&channel=1" },
       { label: "Snapshot", path: "/snapshot.jpg" }
+    ]
+  },
+  {
+    id: "sonoff",
+    label: "SONOFF / eWeLink",
+    match: ["sonoff", "ewelink", "cams2", "cam-slim", "gk-200"],
+    rtsp: [
+      { label: "RTSP AV Stream Ch0", path: "/av_stream/ch0" },
+      { label: "RTSP AV Stream Ch1", path: "/av_stream/ch1" }
+    ],
+    httpStream: [],
+    snapshot: []
+  },
+  {
+    id: "wansview",
+    label: "Wansview / Galayou",
+    match: ["wansview", "galayou", "xseries"],
+    rtsp: [
+      { label: "RTSP Live Ch0", path: "/live/ch0" },
+      { label: "RTSP Live Ch1", path: "/live/ch1" }
+    ],
+    httpStream: [
+      { label: "HTTP MJPEG", path: "/mjpeg/stream.cgi?chn=0" }
+    ],
+    snapshot: [
+      { label: "Snapshot Ch0", path: "/mjpeg/snap.cgi?chn=0" },
+      { label: "Snapshot Ch1", path: "/mjpeg/snap.cgi?chn=1" }
+    ]
+  },
+  {
+    id: "hisilicon",
+    label: "HiSilicon / CamHi / JuanCloud",
+    match: ["ipcam", "hisilicon", "camhi", "juan", "ja-a", "nvt"],
+    rtsp: [
+      { label: "RTSP Main 11", path: "/11" },
+      { label: "RTSP Sub 12", path: "/12" },
+      { label: "RTSP Live Ch00_0", path: "/live/ch00_0" },
+      { label: "RTSP Live Ch00_1", path: "/live/ch00_1" }
+    ],
+    httpStream: [],
+    snapshot: [
+      { label: "Tmpfs Auto Snapshot", path: "/tmpfs/auto.jpg" },
+      { label: "Tmpfs Snap Snapshot", path: "/tmpfs/snap.jpg" },
+      { label: "Juan Net JPEG", path: "/cgi-bin/net_jpeg.cgi?ch=1" },
+      { label: "Web CGI Snapshot", path: "/web/cgi-bin/hi3510/param.cgi?cmd=snap" }
     ]
   },
   {

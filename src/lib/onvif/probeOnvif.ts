@@ -307,90 +307,96 @@ async function probeSingleOnvifEndpoint(args: {
     if (activeMedia) {
       const mediaUrlToUse = activeMedia.url;
       const isMedia2 = activeMedia.isMedia2;
-      const profileList = profileCandidates.slice(0, 6);
+      const profileList = profileCandidates.filter((p) => Boolean(p.token)).slice(0, 4);
       log.push(`Profiles parsed: ${profileCandidates.length} (using ${profileList.length})`);
 
-      for (const profile of profileList) {
-        if (!profile.token) continue;
-        log.push(
-          `Profile: token=${profile.token}${profile.name ? ` name="${profile.name}"` : ""}`
-        );
+      // Query StreamUri and SnapshotUri in parallel per profile, up to 2 profiles concurrently
+      let pIdx = 0;
+      const profileWorkers = Array.from({ length: Math.min(2, profileList.length) }, async () => {
+        while (pIdx < profileList.length) {
+          const profile = profileList[pIdx++];
+          const token = profile.token!;
+          log.push(`Profile: token=${token}${profile.name ? ` name="${profile.name}"` : ""}`);
 
-        const stream = await onvifSoapCall({
-          url: mediaUrlToUse,
-          action: isMedia2
-            ? "http://www.onvif.org/ver20/media/wsdl/GetStreamUri"
-            : "http://www.onvif.org/ver10/media/wsdl/GetStreamUri",
-          timeoutMs: args.timeoutMs,
-          credentials: workingCreds,
-          timeOffsetMs,
-          body: isMedia2
-            ? `<tr2:GetStreamUri xmlns:tr2="http://www.onvif.org/ver20/media/wsdl">
+          const [stream, snap] = await Promise.all([
+            onvifSoapCall({
+              url: mediaUrlToUse,
+              action: isMedia2
+                ? "http://www.onvif.org/ver20/media/wsdl/GetStreamUri"
+                : "http://www.onvif.org/ver10/media/wsdl/GetStreamUri",
+              timeoutMs: args.timeoutMs,
+              credentials: workingCreds,
+              timeOffsetMs,
+              signal: args.signal,
+              body: isMedia2
+                ? `<tr2:GetStreamUri xmlns:tr2="http://www.onvif.org/ver20/media/wsdl">
   <tr2:Protocol>RTSP</tr2:Protocol>
-  <tr2:ProfileToken>${escapeXml(profile.token)}</tr2:ProfileToken>
+  <tr2:ProfileToken>${escapeXml(token)}</tr2:ProfileToken>
 </tr2:GetStreamUri>`
-            : `<trt:GetStreamUri xmlns:trt="http://www.onvif.org/ver10/media/wsdl">
+                : `<trt:GetStreamUri xmlns:trt="http://www.onvif.org/ver10/media/wsdl">
   <trt:StreamSetup>
     <tt:Stream xmlns:tt="http://www.onvif.org/ver10/schema">RTP-Unicast</tt:Stream>
     <tt:Transport xmlns:tt="http://www.onvif.org/ver10/schema">
       <tt:Protocol>RTSP</tt:Protocol>
     </tt:Transport>
   </trt:StreamSetup>
-  <trt:ProfileToken>${escapeXml(profile.token)}</trt:ProfileToken>
+  <trt:ProfileToken>${escapeXml(token)}</trt:ProfileToken>
 </trt:GetStreamUri>`
-        });
-        log.push(
-          `GetStreamUri(${profile.token}): HTTP ${stream.status} (SOAP ${stream.soap})`
-        );
-        const rtsp = stream.ok ? extractText(stream.text, "Uri") : undefined;
-        if (rtsp) {
-          rtspUris.push({
-            profileToken: profile.token,
-            profileName: profile.name,
-            resolution: profile.resolution,
-            width: profile.width,
-            height: profile.height,
-            encoding: profile.encoding,
-            fps: profile.fps,
-            uri: normalizeUriHost(rtsp, args.ip, log, "RTSP")
-          });
-        } else {
-          log.push(`GetStreamUri(${profile.token}): no Uri in response`);
-        }
-
-        const snap = await onvifSoapCall({
-          url: mediaUrlToUse,
-          action: isMedia2
-            ? "http://www.onvif.org/ver20/media/wsdl/GetSnapshotUri"
-            : "http://www.onvif.org/ver10/media/wsdl/GetSnapshotUri",
-          timeoutMs: args.timeoutMs,
-          credentials: workingCreds,
-          timeOffsetMs,
-          body: isMedia2
-            ? `<tr2:GetSnapshotUri xmlns:tr2="http://www.onvif.org/ver20/media/wsdl">
-  <tr2:ProfileToken>${escapeXml(profile.token)}</tr2:ProfileToken>
+            }).catch((err) => ({ ok: false, status: 0, text: String(err), soap: "1.2" as const })),
+            onvifSoapCall({
+              url: mediaUrlToUse,
+              action: isMedia2
+                ? "http://www.onvif.org/ver20/media/wsdl/GetSnapshotUri"
+                : "http://www.onvif.org/ver10/media/wsdl/GetSnapshotUri",
+              timeoutMs: args.timeoutMs,
+              credentials: workingCreds,
+              timeOffsetMs,
+              signal: args.signal,
+              body: isMedia2
+                ? `<tr2:GetSnapshotUri xmlns:tr2="http://www.onvif.org/ver20/media/wsdl">
+  <tr2:ProfileToken>${escapeXml(token)}</tr2:ProfileToken>
 </tr2:GetSnapshotUri>`
-            : `<trt:GetSnapshotUri xmlns:trt="http://www.onvif.org/ver10/media/wsdl">
-  <trt:ProfileToken>${escapeXml(profile.token)}</trt:ProfileToken>
+                : `<trt:GetSnapshotUri xmlns:trt="http://www.onvif.org/ver10/media/wsdl">
+  <trt:ProfileToken>${escapeXml(token)}</trt:ProfileToken>
 </trt:GetSnapshotUri>`
-        });
-        log.push(
-          `GetSnapshotUri(${profile.token}): HTTP ${snap.status} (SOAP ${snap.soap})`
-        );
-        const snapUri = snap.ok ? extractText(snap.text, "Uri") : undefined;
-        if (snapUri) {
-          snapshotUris.push({
-            profileToken: profile.token,
-            profileName: profile.name,
-            resolution: profile.resolution,
-            width: profile.width,
-            height: profile.height,
-            uri: normalizeUriHost(snapUri, args.ip, log, "Snapshot")
-          });
-        } else {
-          log.push(`GetSnapshotUri(${profile.token}): no Uri in response`);
+            }).catch((err) => ({ ok: false, status: 0, text: String(err), soap: "1.2" as const }))
+          ]);
+
+          log.push(`GetStreamUri(${token}): HTTP ${stream.status} (SOAP ${stream.soap})`);
+          const rtsp = stream.ok ? extractText(stream.text, "Uri") : undefined;
+          if (rtsp && /^rtsps?:\/\//i.test(rtsp.trim())) {
+            rtspUris.push({
+              profileToken: token,
+              profileName: profile.name,
+              resolution: profile.resolution,
+              width: profile.width,
+              height: profile.height,
+              encoding: profile.encoding,
+              fps: profile.fps,
+              uri: normalizeUriHost(rtsp, args.ip, log, "RTSP")
+            });
+          } else {
+            log.push(`GetStreamUri(${token}): no valid RTSP Uri in response`);
+          }
+
+          log.push(`GetSnapshotUri(${token}): HTTP ${snap.status} (SOAP ${snap.soap})`);
+          const snapUri = snap.ok ? extractText(snap.text, "Uri") : undefined;
+          // Reject bare IP strings (e.g. Sonoff CAMS2 returning "192.168.1.74" as SnapshotUri)
+          if (snapUri && /^https?:\/\//i.test(snapUri.trim())) {
+            snapshotUris.push({
+              profileToken: token,
+              profileName: profile.name,
+              resolution: profile.resolution,
+              width: profile.width,
+              height: profile.height,
+              uri: normalizeUriHost(snapUri, args.ip, log, "Snapshot", deviceServicePort)
+            });
+          } else {
+            log.push(`GetSnapshotUri(${token}): no valid HTTP Uri in response`);
+          }
         }
-      }
+      });
+      await Promise.all(profileWorkers);
     } else {
       log.push("No Media/Media2 XAddr found; no Stream/Snapshot URIs available.");
     }

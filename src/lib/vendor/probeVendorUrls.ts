@@ -10,11 +10,12 @@ export async function probeVendorUrls(args: {
   credentialsList?: Array<{ username: string; password: string }>;
   signal?: AbortSignal;
 }): Promise<VendorUrlResult | undefined> {
-  const manufacturer = args.result.onvif?.deviceInformation?.manufacturer;
-  const model = args.result.onvif?.deviceInformation?.model;
+  const manufacturer = args.result.onvif?.deviceInformation?.manufacturer ?? args.result.manufacturer;
+  const model = args.result.onvif?.deviceInformation?.model ?? args.result.model;
   const hasVendorHint = Boolean(manufacturer || model);
   const profiles = chooseProfiles(args.result, manufacturer, model, hasVendorHint);
-  const httpBase = buildHttpBase(args.result);
+  const httpBases = buildHttpBases(args.result);
+  const httpBase = httpBases[0];
   const rtspPort = args.result.rtsp?.port ?? 554;
   const log: string[] = [];
   const rtspUris: string[] = [];
@@ -77,52 +78,60 @@ export async function probeVendorUrls(args: {
 
     for (const candidate of profile.snapshot.slice(0, 2)) {
       if (snapshotUris.length >= 1 || Date.now() >= deadlineAt) break;
-      const url = `${httpBase}${candidate.path}`;
-      log.push(`Snapshot probe: ${candidate.label} ${url}`);
-      for (const cred of credCandidates) {
-        const probe = await probeHttpUrl({
-          url: withReolinkQueryCredentials(url, cred),
-          purpose: "snapshot",
-          timeoutMs: args.timeoutMs,
-          credentials: cred,
-          signal: args.signal,
-          log
-        });
-        const isMatched =
-          probe.ok ||
-          (profile.id !== "generic" && probe.exists && (hasVendorHint || probe.vendorVerified));
-        if (isMatched) {
-          snapshotUris.push(withReolinkQueryCredentials(url, cred));
-          profileHit = true;
-          if (probe.ok && cred) workingCred = cred;
-          log.push(`${probe.ok ? "Snapshot OK" : "Snapshot-Endpunkt erkannt (Login nötig)"}: ${url}`);
-          break;
+      for (const base of httpBases) {
+        if (snapshotUris.length >= 1 || Date.now() >= deadlineAt) break;
+        const url = `${base}${candidate.path}`;
+        log.push(`Snapshot probe: ${candidate.label} ${url}`);
+        for (const cred of credCandidates) {
+          const finalUrl = withVendorQueryCredentials(url, cred);
+          const probe = await probeHttpUrl({
+            url: finalUrl,
+            purpose: "snapshot",
+            timeoutMs: args.timeoutMs,
+            credentials: cred,
+            signal: args.signal,
+            log
+          });
+          const isMatched =
+            probe.ok ||
+            (profile.id !== "generic" && probe.exists && (hasVendorHint || probe.vendorVerified));
+          if (isMatched) {
+            snapshotUris.push(finalUrl);
+            profileHit = true;
+            if (probe.ok && cred) workingCred = cred;
+            log.push(`${probe.ok ? "Snapshot OK" : "Snapshot-Endpunkt erkannt (Login nötig)"}: ${url}`);
+            break;
+          }
         }
       }
     }
 
     for (const candidate of profile.httpStream.slice(0, 1)) {
       if (httpStreamUris.length >= 1 || Date.now() >= deadlineAt) break;
-      const url = `${httpBase}${candidate.path}`;
-      log.push(`HTTP stream probe: ${candidate.label} ${url}`);
-      for (const cred of credCandidates) {
-        const probe = await probeHttpUrl({
-          url: withReolinkQueryCredentials(url, cred),
-          purpose: "stream",
-          timeoutMs: args.timeoutMs,
-          credentials: cred,
-          signal: args.signal,
-          log
-        });
-        const isMatchedStream =
-          probe.ok ||
-          (profile.id !== "generic" && probe.exists && (hasVendorHint || probe.vendorVerified));
-        if (isMatchedStream) {
-          httpStreamUris.push(withReolinkQueryCredentials(url, cred));
-          profileHit = true;
-          if (probe.ok && cred) workingCred = cred;
-          log.push(`${probe.ok ? "HTTP stream OK" : "HTTP-Stream-Endpunkt erkannt (Login nötig)"}: ${url}`);
-          break;
+      for (const base of httpBases) {
+        if (httpStreamUris.length >= 1 || Date.now() >= deadlineAt) break;
+        const url = `${base}${candidate.path}`;
+        log.push(`HTTP stream probe: ${candidate.label} ${url}`);
+        for (const cred of credCandidates) {
+          const finalUrl = withVendorQueryCredentials(url, cred);
+          const probe = await probeHttpUrl({
+            url: finalUrl,
+            purpose: "stream",
+            timeoutMs: args.timeoutMs,
+            credentials: cred,
+            signal: args.signal,
+            log
+          });
+          const isMatchedStream =
+            probe.ok ||
+            (profile.id !== "generic" && probe.exists && (hasVendorHint || probe.vendorVerified));
+          if (isMatchedStream) {
+            httpStreamUris.push(finalUrl);
+            profileHit = true;
+            if (probe.ok && cred) workingCred = cred;
+            log.push(`${probe.ok ? "HTTP stream OK" : "HTTP-Stream-Endpunkt erkannt (Login nötig)"}: ${url}`);
+            break;
+          }
         }
       }
     }
@@ -200,14 +209,18 @@ function chooseProfiles(
     .toLowerCase();
 
   if (xaddrText.includes(":8899/") || result.openTcpPorts?.includes(8899)) {
-    return byIds(["xiongmai", "hikvision", "dahua", "reolink", "uniview", "tapo", "generic"]);
+    return byIds(["xiongmai", "hisilicon", "wansview", "hikvision", "dahua", "reolink", "tapo", "generic"]);
+  }
+
+  if (xaddrText.includes(":2020/") || result.openTcpPorts?.includes(2020)) {
+    return byIds(["tapo", "sonoff", "wansview", "hikvision", "reolink", "generic"]);
   }
 
   if (xaddrText.includes(":8000/")) {
     return byIds(["reolink", "hikvision", "dahua", "axis", "uniview", "geutebrueck", "generic"]);
   }
 
-  return byIds(["hikvision", "reolink", "dahua", "xiongmai", "axis", "uniview", "geutebrueck", "foscam", "tapo", "generic"]);
+  return byIds(["hikvision", "reolink", "dahua", "xiongmai", "hisilicon", "tapo", "sonoff", "wansview", "axis", "uniview", "geutebrueck", "foscam", "generic"]);
 }
 
 function byIds(ids: string[]) {
@@ -216,12 +229,12 @@ function byIds(ids: string[]) {
     .filter((p): p is NonNullable<typeof p> => Boolean(p));
 }
 
-function withReolinkQueryCredentials(
+function withVendorQueryCredentials(
   url: string,
   credentials?: { username: string; password: string }
 ): string {
   if (!credentials?.username) return url;
-  if (!url.includes("/cgi-bin/api.cgi") && !url.includes("/flv?")) return url;
+  if (!url.includes("/cgi-bin/api.cgi") && !url.includes("/flv?") && !url.includes("/webcapture.jpg")) return url;
   try {
     const u = new URL(url);
     if (!u.searchParams.has("user")) u.searchParams.set("user", credentials.username);
@@ -384,19 +397,41 @@ function extractXmlText(xml: string, tag: string): string | undefined {
   return value || undefined;
 }
 
-function buildHttpBase(result: ScanResult): string {
+function buildHttpBases(result: ScanResult): string[] {
+  const bases: string[] = [];
+  const addBase = (b: string) => {
+    if (!bases.includes(b)) bases.push(b);
+  };
+
+  // Prefer actual HTTP web ports (80, 8080, 8081, 443) over dedicated ONVIF SOAP ports (8899, 2020, 8000)
+  // because cameras like Xiongmai/Tapo run SOAP on 8899/2020 while snapshots live on port 80.
+  const openPorts = result.openTcpPorts ?? [];
+  for (const p of [80, 8080, 8081]) {
+    if (openPorts.includes(p)) {
+      addBase(p === 80 ? `http://${result.ip}` : `http://${result.ip}:${p}`);
+    }
+  }
+
   const xaddr = result.onvif?.deviceServiceUrl ?? result.onvif?.xaddrs?.[0];
   if (xaddr) {
     try {
       const u = new URL(xaddr);
-      return `${u.protocol}//${u.host}`;
+      const xPort = u.port ? Number(u.port) : u.protocol === "https:" ? 443 : 80;
+      // If ONVIF is on a dedicated SOAP-only port (8899/2020), always ensure port 80 is tried first for HTTP snapshots
+      if (xPort === 8899 || xPort === 2020) {
+        addBase(`http://${result.ip}`);
+      }
+      addBase(xPort === 80 && u.protocol === "http:" ? `http://${result.ip}` : `${u.protocol}//${u.host}`);
     } catch {
       // fallback below
     }
   }
-  const httpPort = result.openTcpPorts?.find((p) => [80, 8080, 8000].includes(p));
-  if (!httpPort || httpPort === 80) return `http://${result.ip}`;
-  return `http://${result.ip}:${httpPort}`;
+
+  if (openPorts.includes(8000)) addBase(`http://${result.ip}:8000`);
+  if (openPorts.includes(443)) addBase(`https://${result.ip}`);
+  if (bases.length === 0) addBase(`http://${result.ip}`);
+
+  return bases.slice(0, 2);
 }
 
 function unique(values: string[]): string[] {

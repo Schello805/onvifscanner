@@ -52,10 +52,10 @@ export async function runScan(
     }
   }
 
-  if (req.preset === "ws-discovery" || req.preset === "auto") {
+  const runWsDiscoveryPhase = async (): Promise<ScanResult[]> => {
     onPhase?.({ type: "phase", phase: "discovery", status: "start", message: "WS-Discovery im Netzwerk…" });
     const discoveryTimeoutMs = clampInt(
-      process.env.WS_DISCOVERY_TIMEOUT_MS ?? "4000",
+      process.env.WS_DISCOVERY_TIMEOUT_MS ?? "2500",
       500,
       15000
     );
@@ -66,6 +66,12 @@ export async function runScan(
       credentials: req.credentials,
       credentialsList: credsList.length ? credsList : undefined,
       signal,
+      onItem(item) {
+        finalizeCameraResult(item);
+        if (isConfirmedCamera(item)) {
+          onPhase?.({ type: "item", item });
+        }
+      },
       onProgress(done, total) {
         onPhase?.({ type: "progress", phase: "onvif", done, total, message: `ONVIF Analyse: ${done}/${total}` });
       },
@@ -78,27 +84,11 @@ export async function runScan(
       finalizeCameraResult(r);
       onPhase?.({ type: "item", item: r });
     }
-    results.push(...found);
     onPhase?.({ type: "phase", phase: "discovery", status: "done", message: `${found.length} Kamera(s) per WS-Discovery gefunden` });
-  }
+    return found;
+  };
 
-  if (req.preset === "ws-discovery") {
-    // Fast scan: show RTSP candidates without actively probing (keeps scans snappy).
-    for (const r of results) {
-      throwIfAborted();
-      const port = 554;
-      r.rtsp = {
-        ok: false,
-        discoveryOnly: true,
-        port,
-        candidates: buildRtspCandidates({ ip: r.ip, port }),
-        log: ["RTSP Probe: übersprungen (Fast Scan)."]
-      };
-      onPhase?.({ type: "item", item: r });
-    }
-  }
-
-  if (req.preset === "cidr" || req.preset === "auto") {
+  const runCidrPhase = async (skipOnvifIps?: Set<string>): Promise<ScanResult[]> => {
     const ips = expandCidr(req.cidr!);
     if (ips.length === 0) {
       throw new Error("CIDR enthält keine Hosts.");
@@ -110,14 +100,33 @@ export async function runScan(
       message: `Port-Scan (${ips.length} Hosts auf Ports ${req.ports?.join(",")})…`
     });
 
+    // Prioritize known active ARP neighbors first so live cameras appear in the first second of the scan
+    let orderedIps = ips;
+    try {
+      const initialArp = await getArpTable();
+      if (initialArp.size > 0) {
+        const warm: string[] = [];
+        const cold: string[] = [];
+        for (const ip of ips) {
+          if (initialArp.has(ip)) warm.push(ip);
+          else cold.push(ip);
+        }
+        orderedIps = [...warm, ...cold];
+      }
+    } catch {
+      // ignore ARP sort error
+    }
+
     const ports = req.ports ?? [];
     const concurrency = req.concurrency;
     const deepProbeCidr = req.deepProbe && req.preset !== "auto";
+    // TCP connect on local LAN responds in <50ms; cap TCP socket timeout so dead hosts don't stall workers
+    const tcpConnectTimeoutMs = ips.length > 16 ? Math.min(req.timeoutMs, 650) : req.timeoutMs;
 
     let done = 0;
-    const scanned = await mapLimit(ips, concurrency, async (ip) => {
+    const scanned = await mapLimit(orderedIps, concurrency, async (ip) => {
       throwIfAborted();
-      const openTcpPorts = await scanTcpPorts(ip, ports, req.timeoutMs);
+      const openTcpPorts = await scanTcpPorts(ip, ports, tcpConnectTimeoutMs);
       const result: ScanResult = { ip, openTcpPorts };
 
       const rtspPort = openTcpPorts.find((p) =>
@@ -140,13 +149,13 @@ export async function runScan(
             discoveryOnly: true,
             port: rtspPort,
             candidates: buildRtspCandidates({ ip, port: rtspPort }),
-            log: ["RTSP Probe: übersprungen (Deep Probe deaktiviert)."]
+            log: ["RTSP Probe: übersprungen (wird bei Bedarf in Hersteller-Prüfung ausgeführt)."]
           };
         }
       }
 
       // If HTTP/ONVIF port is open, try common ONVIF device_service paths in priority order (dedicated ONVIF ports first).
-      const onvifPortPriority = [8899, 8000, 2020, 8080, 8888, 8081, 80];
+      const onvifPortPriority = [8899, 8000, 2020, 5000, 8080, 8888, 8081, 80];
       const onvifHttpPorts = openTcpPorts
         .filter((p) => onvifPortPriority.includes(p))
         .sort((a, b) => onvifPortPriority.indexOf(a) - onvifPortPriority.indexOf(b));
@@ -158,9 +167,10 @@ export async function runScan(
       if (httpsPort) xaddrs.push(`https://${ip}:${httpsPort}/onvif/device_service`);
 
       const hasDedicatedCameraPort = openTcpPorts.some((p) =>
-        [554, 8554, 10554, 8555, 8000, 8899, 2020].includes(p)
+        [554, 8554, 10554, 8555, 8000, 8899, 2020, 5000].includes(p)
       );
-      const shouldProbeOnvifNow = req.deepProbe && (deepProbeCidr || hasDedicatedCameraPort);
+      const alreadyProbedByWs = Boolean(skipOnvifIps?.has(ip));
+      const shouldProbeOnvifNow = !alreadyProbedByWs && req.deepProbe && (deepProbeCidr || hasDedicatedCameraPort);
 
       if (xaddrs.length) {
         if (shouldProbeOnvifNow) {
@@ -204,28 +214,88 @@ export async function runScan(
       if (isConfirmedCamera(result)) {
         onPhase?.({ type: "item", item: result });
       }
-      onPhase?.({
-        type: "progress",
-        phase: "cidr",
-        done,
-        total: ips.length,
-        message: `${done} von ${ips.length} Hosts geprüft`
-      });
+      if (done === orderedIps.length || done % 4 === 0 || openTcpPorts.length > 0) {
+        onPhase?.({
+          type: "progress",
+          phase: "cidr",
+          done,
+          total: orderedIps.length,
+          message: `${done} von ${orderedIps.length} Hosts geprüft`
+        });
+      }
       return result;
     });
 
     const cameraCandidates = scanned.filter((r) => {
       if (isConfirmedCamera(r)) return true;
       const ports = r.openTcpPorts ?? [];
-      return ports.some((p) => [554, 8554, 8000, 8899, 2020].includes(p));
+      return ports.some((p) => [554, 8554, 10554, 8555, 8000, 8899, 2020, 5000].includes(p));
     });
-    mergeResults(results, cameraCandidates);
     warnings.push(
       req.preset === "auto"
-        ? "Auto-Scan nutzt WS-Discovery plus gezielte Kamera-Port-Prüfung im lokalen Netzwerk."
+        ? "Auto-Scan nutzt parallele WS-Discovery plus gezielte Kamera-Port-Prüfung im lokalen Netzwerk."
         : "Port-Scan läuft lokal im angegebenen Heimnetz/LAN."
     );
     onPhase?.({ type: "phase", phase: "cidr", status: "done", message: `Portscan abgeschlossen` });
+    return cameraCandidates;
+  };
+
+  if (req.preset === "auto") {
+    const wsClaimedIps = new Set<string>();
+    const [wsFound, cidrFound] = await Promise.all([
+      (async () => {
+        const found = await wsDiscoveryProbe({
+          discoveryTimeoutMs: clampInt(process.env.WS_DISCOVERY_TIMEOUT_MS ?? "2500", 500, 15000),
+          timeoutMs: req.timeoutMs,
+          deepProbe: req.deepProbe,
+          credentials: req.credentials,
+          credentialsList: credsList.length ? credsList : undefined,
+          signal,
+          onItem(item) {
+            wsClaimedIps.add(item.ip);
+            finalizeCameraResult(item);
+            if (isConfirmedCamera(item)) {
+              onPhase?.({ type: "item", item });
+            }
+          },
+          onProgress(done, total) {
+            onPhase?.({ type: "progress", phase: "onvif", done, total, message: `ONVIF Analyse: ${done}/${total}` });
+          },
+          onPhase(ev) {
+            onPhase?.(ev);
+          }
+        });
+        for (const r of found) {
+          wsClaimedIps.add(r.ip);
+          finalizeCameraResult(r);
+          onPhase?.({ type: "item", item: r });
+        }
+        onPhase?.({ type: "phase", phase: "discovery", status: "done", message: `${found.length} Kamera(s) per WS-Discovery gefunden` });
+        return found;
+      })(),
+      runCidrPhase(wsClaimedIps)
+    ]);
+    results.push(...wsFound);
+    mergeResults(results, cidrFound);
+  } else if (req.preset === "ws-discovery") {
+    const found = await runWsDiscoveryPhase();
+    results.push(...found);
+    // Fast scan: show RTSP candidates without actively probing (keeps scans snappy).
+    for (const r of results) {
+      throwIfAborted();
+      const port = 554;
+      r.rtsp = {
+        ok: false,
+        discoveryOnly: true,
+        port,
+        candidates: buildRtspCandidates({ ip: r.ip, port }),
+        log: ["RTSP Probe: übersprungen (Fast Scan)."]
+      };
+      onPhase?.({ type: "item", item: r });
+    }
+  } else if (req.preset === "cidr") {
+    const cidrFound = await runCidrPhase();
+    mergeResults(results, cidrFound);
   }
 
   // Enrich with ARP MAC table & OUI manufacturer detection
@@ -250,43 +320,50 @@ export async function runScan(
     let done = 0;
     const vendorLimit = clampInt(process.env.SCAN_VENDOR_MAX_DEVICES ?? String(results.length), 1, results.length);
     const vendorTargets = results.slice(0, vendorLimit);
-    await mapLimit(vendorTargets, Math.min(4, vendorTargets.length), async (r) => {
+    await mapLimit(vendorTargets, Math.min(8, vendorTargets.length), async (r) => {
       throwIfAborted();
       try {
         if (!r.onvif?.ok) {
-          const onvifPortPriority = [8899, 8000, 2020, 8080, 8888, 8081, 80];
+          const onvifPortPriority = [8899, 8000, 2020, 5000, 8080, 8888, 8081, 80];
           const portXaddrs = (r.openTcpPorts ?? [])
             .filter((p) => onvifPortPriority.includes(p))
             .sort((a, b) => onvifPortPriority.indexOf(a) - onvifPortPriority.indexOf(b))
             .map((p) => `http://${r.ip}:${p}/onvif/device_service`);
-          const candidateXaddrs = Array.from(new Set([...(r.onvif?.xaddrs ?? []), ...portXaddrs])).slice(0, 2);
+          const candidateXaddrs = Array.from(new Set([...(r.onvif?.xaddrs ?? []), ...portXaddrs])).slice(0, 3);
           if (candidateXaddrs.length) {
             const onvifRes = await probeOnvifFromXaddr({
               ip: r.ip,
               xaddrs: candidateXaddrs,
-              timeoutMs: Math.min(req.timeoutMs, 2000),
+              timeoutMs: Math.min(req.timeoutMs, 1800),
               credentials: req.credentials,
               credentialsList: credsList.length ? credsList : undefined,
               signal
             });
             r.onvif = preferDetailedOnvif(r.onvif, onvifRes);
+            finalizeCameraResult(r);
           }
         }
+
+        // Fast-path: if ONVIF already returned both verified stream URIs and snapshot URIs, skip slow vendor HTTP/RTSP brute-forcing
+        const hasOnvifStreams = Boolean(r.onvif?.rtspUris?.length);
+        const hasOnvifSnapshots = Boolean(r.onvif?.snapshotUris?.length);
         let vendor;
-        try {
-          vendor = await probeVendorUrls({
-            result: r,
-            timeoutMs: Math.min(req.timeoutMs, 2500),
-            credentials: req.credentials,
-            credentialsList: credsList.length ? credsList : undefined,
-            signal
-          });
-        } catch (e) {
-          if (signal?.aborted) throw e;
-          vendor = {
-            profile: "Vendor-Katalog",
-            log: [`Vendor probe failed: ${e instanceof Error ? e.message : String(e)}`]
-          };
+        if (!(hasOnvifStreams && hasOnvifSnapshots)) {
+          try {
+            vendor = await probeVendorUrls({
+              result: r,
+              timeoutMs: Math.min(req.timeoutMs, 2200),
+              credentials: req.credentials,
+              credentialsList: credsList.length ? credsList : undefined,
+              signal
+            });
+          } catch (e) {
+            if (signal?.aborted) throw e;
+            vendor = {
+              profile: "Vendor-Katalog",
+              log: [`Vendor probe failed: ${e instanceof Error ? e.message : String(e)}`]
+            };
+          }
         }
         if (vendor) {
           r.vendor = vendor;
@@ -396,6 +473,10 @@ function isConfirmedCamera(result: ScanResult): boolean {
       "mobotix",
       "instar",
       "tapo",
+      "tp-link",
+      "vigi",
+      "sonoff",
+      "wansview",
       "eufy",
       "ezviz",
       "imou",
@@ -412,7 +493,7 @@ function isConfirmedCamera(result: ScanResult): boolean {
       "zosi"
     ];
     if (cameraVendors.some((cv) => m.includes(cv))) {
-      const hasCameraPort = result.openTcpPorts?.some((p) => [554, 8554, 8000, 8899, 2020].includes(p));
+      const hasCameraPort = result.openTcpPorts?.some((p) => [554, 8554, 8000, 8899, 2020, 5000].includes(p));
       if (hasCameraPort) return true;
     }
   }

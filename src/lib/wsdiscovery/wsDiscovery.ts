@@ -16,12 +16,29 @@ export async function wsDiscoveryProbe(args: {
   credentialsList?: Array<{ username: string; password: string }>;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
+  onItem?: (item: ScanResult) => void;
   onPhase?: (ev: { type: "phase"; phase: "discovery" | "onvif"; status: "start" | "done"; message?: string }) => void;
 }): Promise<ScanResult[]> {
   args.onPhase?.({ type: "phase", phase: "discovery", status: "start" });
+  const emittedQuickIps = new Set<string>();
   const discovered = await wsDiscoveryRaw(
     args.discoveryTimeoutMs ?? args.timeoutMs,
-    args.signal
+    args.signal,
+    (found) => {
+      if (!emittedQuickIps.has(found.ip)) {
+        emittedQuickIps.add(found.ip);
+        args.onItem?.({
+          ip: found.ip,
+          onvif: {
+            ok: false,
+            discoveryOnly: true,
+            deviceServiceUrl: found.xaddrs[0],
+            xaddrs: found.xaddrs,
+            log: [`WS-Discovery: ${found.xaddrs.length} XAddr(s) gefunden.`]
+          }
+        });
+      }
+    }
   );
   args.onPhase?.({
     type: "phase",
@@ -72,7 +89,9 @@ export async function wsDiscoveryProbe(args: {
         credentialsList: args.credentialsList,
         signal: args.signal
       });
-      return { ip: item.ip, onvif };
+      const resItem: ScanResult = { ip: item.ip, onvif };
+      args.onItem?.(resItem);
+      return resItem;
     } finally {
       done += 1;
       args.onProgress?.(done, items.length);
@@ -89,16 +108,37 @@ async function wsDiscoveryRaw(
   onFound?: (d: { ip: string; xaddrs: string[] }) => void
 ): Promise<Array<{ ip: string; xaddrs: string[] }>> {
   const probe = buildProbeMessage();
+  const probeGeneric = buildGenericProbeMessage();
   const socket = dgram.createSocket("udp4");
 
   const results: Array<{ ip: string; xaddrs: string[] }> = [];
   const seen = new Set<string>();
 
   await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => resolve(), timeoutMs);
+    const startAt = Date.now();
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let retransmitTimer: ReturnType<typeof setTimeout> | null = null;
+    const hardTimer = setTimeout(() => finish(), timeoutMs);
+
+    const finish = () => {
+      clearTimeout(hardTimer);
+      if (idleTimer) clearTimeout(idleTimer);
+      if (retransmitTimer) clearTimeout(retransmitTimer);
+      resolve();
+    };
+
+    const scheduleIdleCheck = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      const elapsed = Date.now() - startAt;
+      // Wait at least 1100ms total; once responses start arriving, finish after 450ms of silence
+      const waitMs = Math.max(450, 1100 - elapsed);
+      idleTimer = setTimeout(() => finish(), waitMs);
+    };
 
     const onAbort = () => {
-      clearTimeout(t);
+      clearTimeout(hardTimer);
+      if (idleTimer) clearTimeout(idleTimer);
+      if (retransmitTimer) clearTimeout(retransmitTimer);
       try {
         socket.close();
       } catch {
@@ -112,7 +152,9 @@ async function wsDiscoveryRaw(
     }
 
     socket.once("error", (e) => {
-      clearTimeout(t);
+      clearTimeout(hardTimer);
+      if (idleTimer) clearTimeout(idleTimer);
+      if (retransmitTimer) clearTimeout(retransmitTimer);
       socket.close();
       reject(e);
     });
@@ -127,7 +169,28 @@ async function wsDiscoveryRaw(
       seen.add(key);
       results.push({ ip: rinfo.address, xaddrs });
       onFound?.({ ip: rinfo.address, xaddrs });
+      scheduleIdleCheck();
     });
+
+    const sendAllProbes = () => {
+      try {
+        socket.send(probe, WS_DISCOVERY_PORT, WS_DISCOVERY_ADDRESS, () => {});
+        socket.send(probeGeneric, WS_DISCOVERY_PORT, WS_DISCOVERY_ADDRESS, () => {});
+        socket.send(probe, WS_DISCOVERY_PORT, "255.255.255.255", () => {});
+      } catch {
+        // ignore
+      }
+      const ifaces = getLocalIpv4Interfaces();
+      for (const iface of ifaces) {
+        try {
+          socket.setMulticastInterface(iface.address);
+          socket.send(probe, WS_DISCOVERY_PORT, WS_DISCOVERY_ADDRESS, () => {});
+          socket.send(probeGeneric, WS_DISCOVERY_PORT, WS_DISCOVERY_ADDRESS, () => {});
+        } catch {
+          // ignore interfaces that do not support multicast
+        }
+      }
+    };
 
     socket.bind(0, () => {
       try {
@@ -137,25 +200,22 @@ async function wsDiscoveryRaw(
         // ignore
       }
 
-      // Default route multicast + broadcast
-      socket.send(probe, WS_DISCOVERY_PORT, WS_DISCOVERY_ADDRESS, () => {});
-      socket.send(probe, WS_DISCOVERY_PORT, "255.255.255.255", () => {});
-
-      // Probe explicitly on every local non-internal IPv4 interface (VLANs, multi-NIC)
       const ifaces = getLocalIpv4Interfaces();
       for (const iface of ifaces) {
-        try {
-          socket.setMulticastInterface(iface.address);
-          socket.send(probe, WS_DISCOVERY_PORT, WS_DISCOVERY_ADDRESS, () => {});
-        } catch {
-          // ignore interfaces that do not support multicast
-        }
         try {
           socket.addMembership(WS_DISCOVERY_ADDRESS, iface.address);
         } catch {
           // ignore
         }
       }
+
+      sendAllProbes();
+      // Retransmit once after 350ms to catch Wi-Fi cameras that drop a single UDP multicast packet
+      if (timeoutMs >= 900) {
+        retransmitTimer = setTimeout(() => sendAllProbes(), 350);
+      }
+      // If no device responds at all within 1500ms (capped by timeoutMs), don't burn 4s waiting on empty LAN
+      idleTimer = setTimeout(() => finish(), Math.min(timeoutMs, 1600));
     });
   });
 
@@ -200,9 +260,39 @@ function buildProbeMessage(): Buffer {
   return Buffer.from(xml, "utf8");
 }
 
+function buildGenericProbeMessage(): Buffer {
+  // Broader WS-Discovery Probe fortds:Device (catches Tapo, Sonoff, XMeye, and older ONVIF stacks that ignore dn:NetworkVideoTransmitter)
+  const messageId = `uuid:${cryptoRandomUuid()}`;
+  const xml = `<?xml version="1.0" encoding="utf-8"?>
+<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope"
+  xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+  xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery"
+  xmlns:tds="http://www.onvif.org/ver10/device/wsdl">
+  <e:Header>
+    <w:MessageID>${messageId}</w:MessageID>
+    <w:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To>
+    <w:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action>
+  </e:Header>
+  <e:Body>
+    <d:Probe>
+      <d:Types>tds:Device</d:Types>
+    </d:Probe>
+  </e:Body>
+</e:Envelope>`;
+  return Buffer.from(xml, "utf8");
+}
+
 function extractXAddrs(xml: string): string[] {
   const match = /<[^>]*XAddrs[^>]*>([^<]+)<\/[^>]*XAddrs>/i.exec(xml);
   if (!match?.[1]) return [];
+  // Filter out UPnP / WSD printer / router endpoints that are clearly non-ONVIF when using tds:Device probe
+  const lowerXml = xml.toLowerCase();
+  const isLikelyPrinterOrRouter =
+    lowerXml.includes("printer") ||
+    lowerXml.includes("scanner") ||
+    lowerXml.includes("internetgatewaydevice");
+  if (isLikelyPrinterOrRouter && !lowerXml.includes("onvif")) return [];
+
   return match[1]
     .trim()
     .split(/\s+/g)
