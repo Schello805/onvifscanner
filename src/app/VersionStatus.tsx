@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 
 type VersionInfo = {
@@ -15,6 +15,126 @@ type VersionInfo = {
 };
 
 const VERSION_CACHE_KEY = "onvifscanner.version-status.v2";
+const DEFAULT_REPO_URL = "https://github.com/Schello805/onvifscanner";
+const DEFAULT_UPDATE_CMD =
+  "curl -fsSL https://raw.githubusercontent.com/Schello805/onvifscanner/main/scripts/debian-lxc/auto.sh | bash";
+const RAW_PACKAGE_JSON_URL =
+  "https://raw.githubusercontent.com/Schello805/onvifscanner/main/package.json";
+const API_PACKAGE_JSON_URL =
+  "https://api.github.com/repos/Schello805/onvifscanner/contents/package.json?ref=main";
+const API_TAGS_URL =
+  "https://api.github.com/repos/Schello805/onvifscanner/tags?per_page=15";
+
+function normalizeVersionClient(version: string): number[] {
+  return version
+    .replace(/^v/i, "")
+    .split(/[.-]/)
+    .map((part) => Number.parseInt(part, 10))
+    .map((part) => (Number.isFinite(part) ? part : 0));
+}
+
+function compareVersionsClient(a: string, b: string): number {
+  const left = normalizeVersionClient(a);
+  const right = normalizeVersionClient(b);
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const delta = (left[i] ?? 0) - (right[i] ?? 0);
+    if (delta !== 0) return delta;
+  }
+  return 0;
+}
+
+async function fetchWithTimeout(url: string, parentSignal: AbortSignal, timeoutMs: number) {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  parentSignal.addEventListener("abort", onAbort, { once: true });
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timer);
+    parentSignal.removeEventListener("abort", onAbort);
+  }
+}
+
+async function fetchGitHubDirectFromBrowser(
+  currentVersion: string,
+  signal: AbortSignal,
+  existingTags?: string[]
+): Promise<VersionInfo | null> {
+  let latestVersion: string | undefined;
+
+  // 1. Try raw.githubusercontent.com directly from user's browser (CORS '*')
+  try {
+    const rawRes = await fetchWithTimeout(
+      `${RAW_PACKAGE_JSON_URL}?ts=${Date.now()}`,
+      signal,
+      4000
+    );
+    if (rawRes.ok) {
+      const pkgData = (await rawRes.json()) as { version?: unknown };
+      if (typeof pkgData?.version === "string" && pkgData.version.trim()) {
+        latestVersion = pkgData.version.trim();
+      }
+    }
+  } catch {
+    // Fallback to GitHub Contents API
+  }
+
+  // 2. Try api.github.com directly from user's browser (CORS '*')
+  if (!latestVersion) {
+    try {
+      const apiRes = await fetchWithTimeout(
+        `${API_PACKAGE_JSON_URL}&ts=${Date.now()}`,
+        signal,
+        4000
+      );
+      if (apiRes.ok) {
+        const data = (await apiRes.json()) as { content?: unknown; encoding?: unknown };
+        if (typeof data?.content === "string" && data.encoding === "base64") {
+          const decoded = window.atob(data.content.replace(/\s+/g, ""));
+          const pkgData = JSON.parse(decoded) as { version?: unknown };
+          if (typeof pkgData?.version === "string" && pkgData.version.trim()) {
+            latestVersion = pkgData.version.trim();
+          }
+        }
+      }
+    } catch {
+      // Both direct browser checks failed
+    }
+  }
+
+  if (!latestVersion) return null;
+
+  let availableVersions = existingTags && existingTags.length > 0 ? existingTags : [];
+  if (availableVersions.length === 0) {
+    try {
+      const tagsRes = await fetchWithTimeout(API_TAGS_URL, signal, 3000);
+      if (tagsRes.ok) {
+        const tagsData = await tagsRes.json();
+        if (Array.isArray(tagsData)) {
+          availableVersions = tagsData
+            .map((item: { name?: unknown }) => String(item?.name || "").trim())
+            .filter(Boolean);
+        }
+      }
+    } catch {
+      // Optional rollback tags
+    }
+  }
+
+  return {
+    currentVersion,
+    latestVersion,
+    availableVersions,
+    updateAvailable: compareVersionsClient(latestVersion, currentVersion) > 0,
+    updateCommand: DEFAULT_UPDATE_CMD,
+    repoUrl: DEFAULT_REPO_URL,
+    checkedAt: new Date().toISOString(),
+  };
+}
 
 export function VersionStatus(props: { currentVersion: string }) {
   const pathname = usePathname();
@@ -29,61 +149,141 @@ export function VersionStatus(props: { currentVersion: string }) {
   const [updatePercent, setUpdatePercent] = useState(5);
   const containerRef = useRef<HTMLSpanElement>(null);
   const updateMonitorRef = useRef<AbortController | null>(null);
+  const checkControllerRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
+  const runVersionCheck = useCallback(
+    async (force = false) => {
+      checkControllerRef.current?.abort();
+      const controller = new AbortController();
+      checkControllerRef.current = controller;
 
-    async function load() {
       setChecking(true);
-      try {
-        const cached = window.localStorage.getItem(VERSION_CACHE_KEY);
-        if (cached) {
-          const parsed = JSON.parse(cached) as VersionInfo;
-          if (parsed.currentVersion === props.currentVersion && !cancelled) setInfo(parsed);
-        }
-      } catch {
-        // Der Netzwerk-Check funktioniert auch ohne lokalen Cache.
-      }
-
-      try {
-        const res = await fetch(`/api/version?ts=${Date.now()}`, {
-          cache: "no-store",
-          headers: { "cache-control": "no-cache" },
-          signal: controller.signal
-        });
-        const json = (await res.json()) as VersionInfo;
-        if (!cancelled) {
-          setInfo(json);
-          if (!json.error) {
-            try {
-              window.localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify(json));
-            } catch {
-              // Die Anzeige funktioniert auch bei deaktiviertem Local Storage.
+      if (!force) {
+        try {
+          const cached = window.localStorage.getItem(VERSION_CACHE_KEY);
+          if (cached) {
+            const parsed = JSON.parse(cached) as VersionInfo;
+            if (
+              parsed.currentVersion === props.currentVersion &&
+              parsed.latestVersion &&
+              !controller.signal.aborted
+            ) {
+              setInfo(parsed);
             }
           }
+        } catch {
+          // Der Netzwerk-Check funktioniert auch ohne lokalen Cache.
         }
-      } catch {
-        if (!cancelled) {
-          setInfo((current) => current ?? {
-            currentVersion: props.currentVersion,
-            updateAvailable: false,
-            updateCommand: "",
-            repoUrl: "",
-            error: "Versionsprüfung nicht erreichbar"
-          });
-        }
-      } finally {
-        if (!cancelled) setChecking(false);
       }
-    }
 
-    void load();
+      try {
+        const forceParam = force ? "&force=1" : "";
+        const res = await fetchWithTimeout(
+          `/api/version?ts=${Date.now()}${forceParam}`,
+          controller.signal,
+          8000
+        );
+
+        let backendJson: VersionInfo | null = null;
+        if (res.ok) {
+          backendJson = (await res.json()) as VersionInfo;
+        }
+
+        if (controller.signal.aborted) return;
+
+        if (backendJson && backendJson.latestVersion && !backendJson.error) {
+          setInfo(backendJson);
+          try {
+            window.localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify(backendJson));
+          } catch {
+            // Local Storage optional
+          }
+          return;
+        }
+
+        // Fallback: Server/LXC konnte GitHub nicht erreichen -> direkt vom Browser aus prüfen!
+        const activeCurrent = backendJson?.currentVersion || props.currentVersion;
+        const browserFallback = await fetchGitHubDirectFromBrowser(
+          activeCurrent,
+          controller.signal,
+          backendJson?.availableVersions
+        );
+
+        if (controller.signal.aborted) return;
+
+        if (browserFallback) {
+          setInfo(browserFallback);
+          try {
+            window.localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify(browserFallback));
+          } catch {
+            // Local Storage optional
+          }
+          return;
+        }
+
+        const errorReason =
+          backendJson?.error || (!res.ok ? `HTTP ${res.status}` : "GitHub nicht erreichbar");
+
+        setInfo((prev) => {
+          if (!force && prev?.latestVersion && prev.currentVersion === activeCurrent) {
+            return prev;
+          }
+          return {
+            currentVersion: activeCurrent,
+            availableVersions: backendJson?.availableVersions || prev?.availableVersions || [],
+            updateAvailable: false,
+            updateCommand: backendJson?.updateCommand || DEFAULT_UPDATE_CMD,
+            repoUrl: backendJson?.repoUrl || DEFAULT_REPO_URL,
+            error: errorReason,
+            checkedAt: new Date().toISOString(),
+          };
+        });
+      } catch {
+        if (controller.signal.aborted) return;
+
+        // Even if /api/version timed out or failed, try browser direct GitHub check
+        const browserFallback = await fetchGitHubDirectFromBrowser(
+          props.currentVersion,
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+
+        if (browserFallback) {
+          setInfo(browserFallback);
+          try {
+            window.localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify(browserFallback));
+          } catch {
+            // Local Storage optional
+          }
+          return;
+        }
+
+        setInfo((current) => {
+          if (!force && current?.latestVersion && current.currentVersion === props.currentVersion) {
+            return current;
+          }
+          return {
+            currentVersion: props.currentVersion,
+            availableVersions: current?.availableVersions || [],
+            updateAvailable: false,
+            updateCommand: DEFAULT_UPDATE_CMD,
+            repoUrl: DEFAULT_REPO_URL,
+            error: "GitHub & lokale Versionsprüfung nicht erreichbar",
+          };
+        });
+      } finally {
+        if (!controller.signal.aborted) setChecking(false);
+      }
+    },
+    [props.currentVersion]
+  );
+
+  useEffect(() => {
+    void runVersionCheck(false);
     return () => {
-      cancelled = true;
-      controller.abort();
+      checkControllerRef.current?.abort();
     };
-  }, [pathname, props.currentVersion]);
+  }, [pathname, runVersionCheck]);
 
   // Close popup when clicking outside
   useEffect(() => {
@@ -101,9 +301,7 @@ export function VersionStatus(props: { currentVersion: string }) {
   const updateAvailable = Boolean(info?.updateAvailable);
   const checkFailed = Boolean(info?.error && !info.latestVersion);
   const latestVersion = info?.latestVersion;
-  const updateCommand =
-    info?.updateCommand ??
-    "curl -fsSL https://raw.githubusercontent.com/Schello805/onvifscanner/main/scripts/debian-lxc/auto.sh | bash";
+  const updateCommand = info?.updateCommand || DEFAULT_UPDATE_CMD;
 
   // Rollback versions: filter out currently active version
   const availableRollbackVersions = (info?.availableVersions || []).filter((v) => {
@@ -265,6 +463,11 @@ export function VersionStatus(props: { currentVersion: string }) {
     void executeUpdateOrRollback();
   }
 
+  async function handleRecheck(e: React.MouseEvent) {
+    e.stopPropagation();
+    void runVersionCheck(true);
+  }
+
   async function handleTriggerRollback(e: React.MouseEvent) {
     e.stopPropagation();
     if (!selectedRollbackVersion) return;
@@ -309,7 +512,7 @@ export function VersionStatus(props: { currentVersion: string }) {
           </span>
         ) : checkFailed ? (
           <span className="inline-flex items-center rounded-full border border-slate-400/20 bg-slate-400/10 px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-400/20 transition">
-            Prüfung nicht möglich
+            {checking ? "prüft…" : "Prüfung nicht möglich"}
           </span>
         ) : (
           <span className="inline-flex items-center rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-400/20 transition">
@@ -337,13 +540,13 @@ export function VersionStatus(props: { currentVersion: string }) {
                 Update
               </span>
             </div>
-            
+
             <div className="mt-3">
               <button
                 type="button"
                 onClick={handleUpdate}
                 disabled={updating}
-                className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-amber-950 font-bold py-2 px-3 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-amber-950 font-bold py-2 px-3 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {updating ? updateMessage : "1-Klick Update starten"}
               </button>
@@ -374,14 +577,74 @@ export function VersionStatus(props: { currentVersion: string }) {
           </>
         ) : checkFailed ? (
           <>
-            <span className="block font-semibold text-slate-200">Versionsprüfung momentan nicht möglich.</span>
-            <span className="mt-1 block text-slate-400">Die App läuft normal weiter. Beim nächsten Seitenaufruf wird automatisch erneut geprüft.</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-200">
+                Versionsprüfung momentan nicht möglich
+              </span>
+              <button
+                type="button"
+                onClick={handleRecheck}
+                disabled={checking}
+                className="shrink-0 rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:bg-white/20 disabled:opacity-50 transition cursor-pointer"
+              >
+                {checking ? "Prüft…" : "↻ Erneut prüfen"}
+              </button>
+            </div>
+            <span className="mt-1 block text-slate-400">
+              GitHub konnte kurzzeitig nicht abgefragt werden
+              {info?.error ? ` (${info.error})` : ""}. Du kannst das Update trotzdem direkt anstoßen:
+            </span>
+
+            <div className="mt-2.5">
+              <button
+                type="button"
+                onClick={handleUpdate}
+                disabled={updating}
+                className="w-full rounded-lg border border-amber-400/35 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-semibold py-1.5 px-3 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {updating ? updateMessage : "Trotzdem auf neuesten Stand aktualisieren"}
+              </button>
+              {!updating && updateMessage ? (
+                <p className="mt-2 rounded-lg border border-rose-400/25 bg-rose-400/10 px-2.5 py-2 text-[11px] leading-relaxed text-rose-200">
+                  {updateMessage}
+                </p>
+              ) : null}
+            </div>
+
+            <span className="mt-3 block text-slate-400 text-[10px] uppercase tracking-wide font-semibold">
+              Oder manuell im Terminal:
+            </span>
+            <div className="mt-1 flex flex-col gap-1.5">
+              <code className="block select-all break-all rounded-lg border border-white/10 bg-black/60 p-2 font-mono text-[11px] text-cyan-200">
+                {updateCommand}
+              </code>
+              <div className="flex items-center justify-end pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="rounded-md border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-white/20 active:scale-95 cursor-pointer"
+                >
+                  {copied ? "✓ Kopiert!" : "📋 Kopieren"}
+                </button>
+              </div>
+            </div>
           </>
         ) : (
           <>
-            <span className="block font-semibold text-emerald-200">
-              Installation ist aktuell (v{props.currentVersion}).
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-emerald-200">
+                Installation ist aktuell (v{info?.currentVersion || props.currentVersion})
+              </span>
+              <button
+                type="button"
+                onClick={handleRecheck}
+                disabled={checking}
+                className="shrink-0 rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:bg-white/20 disabled:opacity-50 transition cursor-pointer"
+                title="Jetzt auf GitHub nach neuer Version suchen"
+              >
+                {checking ? "Prüft…" : "↻ Prüfen"}
+              </button>
+            </div>
             <span className="mt-1 block text-slate-400">
               Geprüft gegen GitHub.{checking ? " Aktualisierung läuft im Hintergrund…" : ""}
             </span>
@@ -389,39 +652,37 @@ export function VersionStatus(props: { currentVersion: string }) {
         )}
 
         {/* Version Switch / Rollback Section */}
-        {availableRollbackVersions.length > 0 && (
-          <div className="mt-3.5 pt-3 border-t border-white/10 space-y-2">
-            <span className="block text-slate-400 text-[10px] uppercase tracking-wide font-semibold">
-              Version wechseln / Rollback:
-            </span>
-            <div className="flex items-center gap-1.5">
-              <select
-                value={selectedRollbackVersion}
-                onChange={(e) => setSelectedRollbackVersion(e.target.value)}
-                className="grow bg-slate-900 border border-slate-700/80 rounded-lg px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-indigo-500"
-              >
-                <option value="">Version wählen…</option>
-                <option value="main">main (neuester Stand)</option>
-                {availableRollbackVersions.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={handleTriggerRollback}
-                disabled={!selectedRollbackVersion || updating}
-                className="rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 border border-slate-600 px-2.5 py-1 text-[11px] font-medium transition cursor-pointer"
-              >
-                Rollback
-              </button>
-            </div>
-            <p className="text-[10px] text-slate-500 leading-tight">
-              Sichert die Datenbank automatisch und schaltet auf den gewählten Release-Stand um.
-            </p>
+        <div className="mt-3.5 pt-3 border-t border-white/10 space-y-2">
+          <span className="block text-slate-400 text-[10px] uppercase tracking-wide font-semibold">
+            Version wechseln / Rollback:
+          </span>
+          <div className="flex items-center gap-1.5">
+            <select
+              value={selectedRollbackVersion}
+              onChange={(e) => setSelectedRollbackVersion(e.target.value)}
+              className="grow bg-slate-900 border border-slate-700/80 rounded-lg px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-indigo-500"
+            >
+              <option value="">Version wählen…</option>
+              <option value="main">main (neuester Stand)</option>
+              {availableRollbackVersions.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleTriggerRollback}
+              disabled={!selectedRollbackVersion || updating}
+              className="rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 border border-slate-600 px-2.5 py-1 text-[11px] font-medium transition cursor-pointer"
+            >
+              Wechseln
+            </button>
           </div>
-        )}
+          <p className="text-[10px] text-slate-500 leading-tight">
+            Sichert die Datenbank automatisch und schaltet auf den gewählten Release-Stand um.
+          </p>
+        </div>
       </div>
 
       {updating ? (

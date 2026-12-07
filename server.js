@@ -1,6 +1,12 @@
 // Zeitzone global auf Berlin festlegen (auch für Kindprozesse wie MediaMTX/ffmpeg)
 process.env.TZ = "Europe/Berlin";
 
+// Bevorzuge IPv4 vor IPv6 (verhindert Fetch-Timeouts in Proxmox/Debian LXC ohne geroutetes IPv6)
+const dns = require("dns");
+if (typeof dns.setDefaultResultOrder === "function") {
+  dns.setDefaultResultOrder("ipv4first");
+}
+
 const { createServer } = require("http");
 const next = require("next");
 
@@ -154,6 +160,7 @@ app.prepare().then(async () => {
         pathname.startsWith("/api/") &&
         !pathname.startsWith("/api/auth/") &&
         !pathname.startsWith("/api/health") &&
+        !pathname.startsWith("/api/version") &&
         !pathname.startsWith("/api/share/") &&
         !pathname.startsWith("/api/events/") &&
         isAppAuthEnabled()
