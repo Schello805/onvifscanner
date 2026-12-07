@@ -351,8 +351,14 @@ export default function HomePage() {
       const src = thumbRes.headers.get("x-thumbnail-source");
       if (src) setThumbnailLog((prev) => ({ ...prev, [ip]: `OK: ${src}` }));
 
-      const imgW = parseInt(thumbRes.headers.get("x-image-width") ?? "0", 10);
-      const imgH = parseInt(thumbRes.headers.get("x-image-height") ?? "0", 10);
+      const imgW = parseInt(
+        thumbRes.headers.get("x-orig-width") || thumbRes.headers.get("x-image-width") || "0",
+        10
+      );
+      const imgH = parseInt(
+        thumbRes.headers.get("x-orig-height") || thumbRes.headers.get("x-image-height") || "0",
+        10
+      );
       if (imgW > 0 && imgH > 0) {
         setData((prev) => {
           if (!prev?.results) return prev;

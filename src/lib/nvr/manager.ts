@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { isPrivateIpv4 } from "@/lib/net/ip";
 import { decryptSecret } from "@/lib/security";
+import { mediaSourceConfig } from "@/lib/mediaSource";
 import path from "path";
 import fs from "fs";
 import { ensureDefaultStorageTarget } from "./storage";
@@ -19,6 +20,36 @@ export type CameraNvrConfig = {
 
 const MOTION_BUFFER_SEGMENT_SECONDS = Math.max(3, Number(process.env.MOTION_BUFFER_SEGMENT_SECONDS) || 5);
 
+export function selectMainStreamUri(streamUris: string): string | null {
+  try {
+    let parsedUris: unknown = [];
+    try {
+      parsedUris = JSON.parse(streamUris);
+    } catch {
+      parsedUris = [];
+    }
+
+    const streams = Array.isArray(parsedUris)
+      ? parsedUris.filter((v): v is string => typeof v === "string" && /^rtsps?:\/\//i.test(v.trim()))
+      : [];
+    if (!streams.length) return null;
+
+    // Prefer ONVIF-discovered Xiongmai/Sofia `.sdp` URLs over generic vendor fallback paths
+    const sdpStreams = streams.filter((u) => /\.sdp(\?|$)/i.test(u));
+    if (sdpStreams.length > 0 && streams.indexOf(sdpStreams[0]) === 0) {
+      const sdpMain = sdpStreams.find((u) => /stream=0\.sdp/i.test(u));
+      return sdpMain || sdpStreams[0];
+    }
+
+    const main = streams.find((u) =>
+      /main(stream|_|\/)?|101|subtype=0|stream1|profile_?1|channel=?1|\/11(\?|$)|\/ch00_0|\/av_stream\/ch0|first/i.test(u)
+    );
+    return main || streams[0] || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Builds the MediaMTX RTSP source URL with credentials for a camera.
  */
@@ -28,20 +59,7 @@ export function getCameraSourceUrl(camera: {
   password?: string | null;
 }): string | null {
   try {
-    let parsedUris: unknown = [];
-    try {
-      parsedUris = JSON.parse(camera.streamUris);
-    } catch {
-      parsedUris = [];
-    }
-
-    const streams = Array.isArray(parsedUris)
-      ? parsedUris.filter((v): v is string => typeof v === "string" && /^rtsps?:\/\//i.test(v.trim()))
-      : [];
-    if (!streams.length) return null;
-    const main = streams.find((u) => /main(stream|_|\/)?|101|subtype=0|stream1|profile1|channel=?1|first/i.test(u));
-    const streamUri = main || streams[0];
-
+    const streamUri = selectMainStreamUri(camera.streamUris);
     if (!streamUri) return null;
 
     const source = new URL(streamUri);
@@ -77,8 +95,9 @@ export async function syncCameraWithMediaMtx(cameraId: string): Promise<{ ok: bo
       return { ok: false, message: "Kamera nicht gefunden." };
     }
 
+    const rawStreamUri = selectMainStreamUri(camera.streamUris);
     const sourceUrl = getCameraSourceUrl(camera);
-    if (!sourceUrl) {
+    if (!rawStreamUri || !sourceUrl) {
       return { ok: false, message: "Keine gültige RTSP-Stream-URL vorhanden." };
     }
 
@@ -109,16 +128,18 @@ export async function syncCameraWithMediaMtx(cameraId: string): Promise<{ ok: bo
     const recordPattern = path.join(cameraRecordDir, "%Y-%m-%d_%H-%M-%S-%f");
 
     const mtxConfig: Record<string, any> = {
-      source: sourceUrl,
-      sourceOnDemand: !recordingActive,
-      rtspTransport: "tcp",
+      ...mediaSourceConfig({ camera, uri: rawStreamUri, source: sourceUrl, alwaysOn: recordingActive }),
       record: recordingActive,
       runOnRecordSegmentComplete: "",
-      recordPath: recordPattern,
-      recordFormat: "fmp4",
-      recordPartDuration: "1s",
-      recordSegmentDuration: segmentDuration,
-      recordDeleteAfter: "0s",
+      ...(recordingActive
+        ? {
+            recordPath: recordPattern,
+            recordFormat: "fmp4",
+            recordPartDuration: "1s",
+            recordSegmentDuration: segmentDuration,
+            recordDeleteAfter: "0s",
+          }
+        : {}),
     };
 
     const controller = new AbortController();

@@ -28,6 +28,9 @@ type CameraHealthData = {
   disconnects24h: number;
   uptimePercent: number;
   isRecording?: boolean;
+  isSchedulePaused?: boolean;
+  scheduleWindow?: string | null;
+  streamBroken?: boolean;
   streaming: {
     active: boolean;
     readySince?: string | null;
@@ -110,7 +113,7 @@ export function HealthDashboardModal({
     const cams = data?.cameras ?? [];
     const activeCount = cams.filter((c) => c.streaming.active).length;
     const issuesCount = cams.filter(
-      (c) => !c.isOnline || c.disconnects24h > 0 || c.pingFailures > 0
+      (c) => !c.isOnline || c.streamBroken || c.disconnects24h > 0 || c.pingFailures > 0
     ).length;
     const totalTraffic = cams.reduce((sum, c) => sum + (c.streaming.bytesReceived || 0), 0);
     const totalViewers = cams.reduce((sum, c) => sum + (c.streaming.readers || 0), 0);
@@ -121,14 +124,15 @@ export function HealthDashboardModal({
     const cams = [...(data?.cameras ?? [])];
     // Sort: offline/issues first if in "issues", otherwise active streams & online first
     cams.sort((a, b) => {
-      if (a.isOnline !== b.isOnline) return a.isOnline ? 1 : -1; // Offline at very top so problems are immediately visible!
+      if (a.isOnline !== b.isOnline) return a.isOnline ? 1 : -1;
+      if (Boolean(a.streamBroken) !== Boolean(b.streamBroken)) return a.streamBroken ? -1 : 1;
       if (a.streaming.active !== b.streaming.active) return a.streaming.active ? -1 : 1;
       return 0;
     });
 
-    if (filter === "active") return cams.filter((c) => c.streaming.active);
+    if (filter === "active") return cams.filter((c) => c.streaming.active || c.isRecording);
     if (filter === "issues") {
-      return cams.filter((c) => !c.isOnline || c.disconnects24h > 0 || c.pingFailures > 0);
+      return cams.filter((c) => !c.isOnline || c.streamBroken || c.disconnects24h > 0 || c.pingFailures > 0);
     }
     return cams;
   }, [data, filter]);
@@ -328,6 +332,8 @@ export function HealthDashboardModal({
                   className={`flex flex-col gap-2.5 rounded-xl border px-3.5 py-2.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
                     !cam.isOnline
                       ? "border-rose-500/35 bg-rose-950/20 hover:border-rose-500/50"
+                      : cam.streamBroken
+                      ? "border-amber-500/35 bg-amber-950/15 hover:border-amber-500/50"
                       : cam.streaming.active
                       ? "border-emerald-500/20 bg-slate-900/80 hover:border-emerald-500/35"
                       : "border-white/10 bg-slate-900/55 hover:border-white/20"
@@ -357,6 +363,14 @@ export function HealthDashboardModal({
                           <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
                             <span className="h-1.5 w-1.5 rounded-full bg-rose-400 animate-pulse" />
                             REC
+                          </span>
+                        )}
+                        {cam.isSchedulePaused && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded bg-sky-500/10 border border-sky-400/25 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
+                            title="Aufnahme ist per Zeitplan konfiguriert und startet im angegebenen Zeitfenster automatisch"
+                          >
+                            🕒 Zeitplan {cam.scheduleWindow || "aktiv"}
                           </span>
                         )}
                       </div>
@@ -401,20 +415,35 @@ export function HealthDashboardModal({
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-2 sm:justify-end sm:border-t-0 sm:pt-0 shrink-0">
                     <div className="flex flex-col sm:items-end gap-1">
                       <div className="flex items-center gap-1.5 text-xs">
-                        <Radio
-                          className={`h-3.5 w-3.5 ${
-                            cam.streaming.active
-                              ? "text-emerald-400 animate-pulse"
-                              : "text-slate-500"
-                          }`}
-                        />
-                        <span
-                          className={`font-semibold ${
-                            cam.streaming.active ? "text-emerald-300" : "text-slate-500"
-                          }`}
-                        >
-                          {cam.streaming.active ? "Live aktiv" : "Standby / On Demand"}
-                        </span>
+                        {cam.streamBroken ? (
+                          <>
+                            <AlertTriangle className="h-3.5 w-3.5 text-amber-400 animate-pulse" />
+                            <span className="font-semibold text-amber-300" title="Aufnahme ist aktiv, aber der RTSP-Stream liefert aktuell keine Daten an MediaMTX">
+                              RTSP verbindet… / Stream-Fehler
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Radio
+                              className={`h-3.5 w-3.5 ${
+                                cam.streaming.active
+                                  ? "text-emerald-400 animate-pulse"
+                                  : "text-slate-500"
+                              }`}
+                            />
+                            <span
+                              className={`font-semibold ${
+                                cam.streaming.active ? "text-emerald-300" : "text-slate-400"
+                              }`}
+                            >
+                              {cam.streaming.active
+                                ? "Live aktiv"
+                                : cam.isSchedulePaused
+                                ? `Pausiert bis ${cam.scheduleWindow?.split("–")[0] || "Zeitplan"}`
+                                : "Standby (kein Dauerstream)"}
+                            </span>
+                          </>
+                        )}
                       </div>
 
                       {hasTracks && (

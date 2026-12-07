@@ -89,7 +89,14 @@ async function pruneOldCameraEvents(prismaClient, cameraId, maxKeep = 500) {
 function selectMainstreamForRecording(streamUris) {
   const streams = (streamUris || []).filter((u) => typeof u === 'string' && /^rtsps?:\/\//i.test(u));
   if (!streams.length) return null;
-  const main = streams.find((u) => /main(stream|_|\/)?|101|subtype=0|stream1|profile1|channel=?1|first/i.test(u));
+  // If the first stream is an ONVIF-discovered Xiongmai/Sofia `.sdp` URL (e.g. /user=..._channel=0_stream=0.sdp),
+  // prefer the stream=0 (main) or first `.sdp` entry instead of letting generic Reolink fallback paths (/h264Preview_01_main) hijack it!
+  const sdpStreams = streams.filter((u) => /\.sdp(\?|$)/i.test(u));
+  if (sdpStreams.length > 0 && streams.indexOf(sdpStreams[0]) === 0) {
+    const sdpMain = sdpStreams.find((u) => /stream=0\.sdp/i.test(u));
+    return sdpMain || sdpStreams[0];
+  }
+  const main = streams.find((u) => /main(stream|_|\/)?|101|subtype=0|stream1|profile_?1|channel=?1|\/11(\?|$)|\/ch00_0|\/av_stream\/ch0|first/i.test(u));
   return main || streams[0];
 }
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { effectiveRecordingMode } from "@/lib/recordingPolicy";
+import { effectiveRecordingMode, normalizeRecordingMode } from "@/lib/recordingPolicy";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,8 +10,15 @@ type NormalizedTrack = {
   codec: string;
 };
 
-// In-memory bitrate sample tracker for accurate server-side live bitrate calculation
-const prevTrafficSamples = new Map<string, { bytes: number; ts: number; bps: number }>();
+type BitrateSample = { bytes: number; ts: number; bps: number };
+
+// Persist bitrate tracker on globalThis so Next.js worker boundaries / hot reloads never reset samples
+const globalForHealth = globalThis as unknown as {
+  __onvifHealthTrafficSamples?: Map<string, BitrateSample>;
+};
+const prevTrafficSamples =
+  globalForHealth.__onvifHealthTrafficSamples ??
+  (globalForHealth.__onvifHealthTrafficSamples = new Map<string, BitrateSample>());
 
 function classifyTrack(rawTrack: unknown): NormalizedTrack | null {
   let codecRaw = "";
@@ -191,10 +198,10 @@ export async function GET() {
             prevTrafficSamples.set(cam.id, { bytes: bytesReceived, ts: nowMs, bps: 0 });
           }
         } else {
-          // First sample or stream restarted: estimate average bitrate since readyTime if recent
+          // First sample or stream restarted: estimate average bitrate since readyTime (even for multi-hour NVR streams)
           if (primaryPath?.readyTime) {
             const ageSec = (nowMs - new Date(primaryPath.readyTime).getTime()) / 1000;
-            if (ageSec > 1 && ageSec < 3600) {
+            if (ageSec > 1 && ageSec < 30 * 86400) {
               bitrateBps = Math.round((bytesReceived * 8) / ageSec);
             }
           }
@@ -226,8 +233,24 @@ export async function GET() {
         return order[a.type] - order[b.type];
       });
 
+      const normRecMode = normalizeRecordingMode(cam);
       const effRecMode = effectiveRecordingMode(cam, nowDate);
       const isRecording = Boolean(cam.recordEnabled && effRecMode !== "off");
+      const isSchedulePaused = Boolean(
+        cam.recordEnabled && normRecMode === "scheduled_continuous" && effRecMode === "off"
+      );
+      const scheduleWindow =
+        normRecMode === "scheduled_continuous"
+          ? `${cam.motionScheduleStart || "22:00"}–${cam.motionScheduleEnd || "06:00"}`
+          : null;
+      const isOnline = cam.status?.isOnline ?? false;
+      const streamBroken = Boolean(isOnline && isRecording && !isStreaming);
+
+      // Hide bogus legacy thumbnail-width resolutions ("512×...", "200×...") until auto-healed
+      const cleanResolution =
+        cam.resolution && !cam.resolution.startsWith("512×") && !cam.resolution.startsWith("200×")
+          ? cam.resolution
+          : null;
 
       return {
         id: cam.id,
@@ -235,13 +258,16 @@ export async function GET() {
         ip: cam.ip,
         group: cam.group || null,
         manufacturer: cam.manufacturer || null,
-        resolution: cam.resolution || null,
+        resolution: cleanResolution,
         isOnline: cam.status?.isOnline ?? false,
         lastSeen: cam.status?.lastSeen?.toISOString() || null,
         pingFailures: cam.status?.pingFailures ?? 0,
         disconnects24h: disconnects,
         uptimePercent,
         isRecording,
+        isSchedulePaused,
+        scheduleWindow,
+        streamBroken,
         streaming: {
           active: isStreaming,
           readySince: primaryPath?.readyTime || null,

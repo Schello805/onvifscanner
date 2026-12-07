@@ -88,7 +88,15 @@ function releaseSlot() {
   if (next) next();
 }
 
-type CacheEntry = { ts: number; bytes: Buffer; contentType: string; width?: number; height?: number };
+type CacheEntry = {
+  ts: number;
+  bytes: Buffer;
+  contentType: string;
+  width?: number;
+  height?: number;
+  origWidth?: number;
+  origHeight?: number;
+};
 const cache = new Map<string, CacheEntry>();
 const CACHE_MAX_ENTRIES = clampInt(process.env.THUMBNAIL_CACHE_MAX_ENTRIES ?? 256, 0, 2048);
 const latestCameraSnapshots = new Map<string, { ts: number; bytes: Buffer }>();
@@ -330,7 +338,9 @@ export async function POST(req: Request) {
             "cache-control": "no-store",
             "x-thumbnail-source": url.toString(),
             "x-image-width": String(cached.width ?? 0),
-            "x-image-height": String(cached.height ?? 0)
+            "x-image-height": String(cached.height ?? 0),
+            "x-orig-width": String(cached.origWidth ?? 0),
+            "x-orig-height": String(cached.origHeight ?? 0),
           }
         });
       }
@@ -480,6 +490,25 @@ export async function POST(req: Request) {
         // ignore
       }
 
+      // Auto-populate or heal bogus thumbnail-sized camera resolution (e.g. "512×288" or "200×112") in DB
+      if (body.cameraId && origWidth >= 320 && origHeight >= 240 && origWidth !== 512 && origWidth !== 200) {
+        const formattedRes = formatCameraResolution(origWidth, origHeight);
+        void prisma.camera
+          .findUnique({ where: { id: body.cameraId }, select: { resolution: true } })
+          .then((cam) => {
+            if (!cam) return;
+            const cur = cam.resolution?.trim() || "";
+            const isMissingOrBogusThumb = !cur || cur.startsWith("512×") || cur.startsWith("200×");
+            if (isMissingOrBogusThumb) {
+              return prisma.camera.update({
+                where: { id: body.cameraId! },
+                data: { resolution: formattedRes },
+              });
+            }
+          })
+          .catch(() => {});
+      }
+
       const pipeline = sharp(input, { limitInputPixels: 32_000_000 }).rotate();
       const { data: output, info: outputInfo } = outputMode === "gray"
         ? await pipeline
@@ -501,7 +530,9 @@ export async function POST(req: Request) {
         bytes: output,
         contentType: outputContentType,
         width: responseWidth,
-        height: responseHeight
+        height: responseHeight,
+        origWidth,
+        origHeight,
       });
       if (CACHE_MAX_ENTRIES > 0 && cache.size > CACHE_MAX_ENTRIES) {
         // Drop the oldest entry (in insertion order) to keep memory bounded.
@@ -516,7 +547,9 @@ export async function POST(req: Request) {
           "cache-control": "no-store",
           "x-thumbnail-source": url.toString(),
           "x-image-width": String(responseWidth),
-          "x-image-height": String(responseHeight)
+          "x-image-height": String(responseHeight),
+          "x-orig-width": String(origWidth),
+          "x-orig-height": String(origHeight),
         }
       });
     }
@@ -540,4 +573,17 @@ function clampInt(value: unknown, min: number, max: number): number {
   if (!Number.isFinite(n)) return min;
   const i = Math.trunc(n);
   return Math.min(max, Math.max(min, i));
+}
+
+function formatCameraResolution(width: number, height: number): string {
+  if (width === 3840 && height === 2160) return "3840×2160 (4K UHD)";
+  if (width === 2560 && height === 1440) return "2560×1440 (2K QHD)";
+  if (width === 2688 && height === 1520) return "2688×1520 (4MP)";
+  if (width === 2304 && height === 1296) return "2304×1296 (3MP)";
+  if (width === 1920 && height === 1080) return "1920×1080 (1080p FHD)";
+  if (width === 1280 && height === 720) return "1280×720 (720p HD)";
+  if (width === 704 && (height === 576 || height === 480)) return `${width}×${height} (D1)`;
+  if (width === 640 && height === 480) return "640×480 (VGA)";
+  if (width === 640 && height === 360) return "640×360 (nHD)";
+  return `${width}×${height}`;
 }
