@@ -30,7 +30,7 @@ export async function GET(request: Request) {
     const failure = error as { code?: string; killed?: boolean; path?: string };
     const status = message === "Access denied" || failure.code === "EACCES" ? 403
       : failure.code === "ENOENT" ? (failure.path?.includes("ffprobe") || failure.path?.includes("ffmpeg") ? 503 : 404)
-      : failure.killed ? 504 : message === "Ungültiges Videosegment" ? 400 : 500;
+      : String(failure.code || "").startsWith("STORAGE_") ? 503 : failure.killed ? 504 : message === "Ungültiges Videosegment" ? 400 : 500;
     return new Response(message, { status });
   }
 }

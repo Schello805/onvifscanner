@@ -23,6 +23,7 @@ async function main() {
     const loaded = new Module(modulePath, module);
     loaded.filename = modulePath;
     loaded.paths = module.paths;
+    loaded.require = name => name === '@/lib/nvr/storageIO' ? require('./storage-io') : Module.prototype.require.call(loaded, name);
     loaded._compile(ts.transpileModule(await fs.readFile(modulePath, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, modulePath);
     const hls = loaded.exports;
     const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());

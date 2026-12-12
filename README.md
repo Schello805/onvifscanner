@@ -176,6 +176,16 @@ Das Skript erlaubt es dir, das Passwort direkt im Terminal neu zu vergeben, den 
 
 ## Speichermanagement, NAS & Notfall-Schutz
 
+### Ausfall des Aufnahmelaufwerks
+
+Seit v0.21.22 laufen Speicherprüfungen, Archiv-Abfragen und die Bereinigung in getrennten Hilfsprozessen statt synchron im Webserver. Ein blockierter Zugriff läuft normalerweise nach fünf Sekunden ins Zeitlimit; die Bereinigung darf bis zu 30 Sekunden laufen. Es gibt höchstens zwei gleichzeitige Prüfprozesse und eine begrenzte Warteschlange. Nicht beendbare Kernel-I/O-Prozesse belegen weiterhin ihren Platz, statt unbegrenzt neue Prozesse zu erzeugen. Datei-Downloads und direkte MP4-Streams verwenden ebenfalls isolierte Leseprozesse (maximal zwei gleichzeitig, 30 Sekunden ohne Datenfortschritt). HLS behält seine eigenen bestehenden Limits bei.
+
+Fehlt der Speicher, deaktiviert die nächste Kamerasynchronisierung nur die Aufnahme, nicht die RTSP-Livequelle. Die gewünschte Aufnahmeeinstellung bleibt gespeichert und wird beim nächsten erfolgreichen Monitorzyklus wieder angewendet (normalerweise innerhalb von etwa einer Minute). Die Monitorseite prüft den Speicherstatus unabhängig von den Livebildern alle 30 Sekunden und zeigt einen Hinweis. Der initiale Statusabruf benötigt keinen vollständigen Archivscan mehr. Fehlende externe Zielordner werden beim normalen App-Start nicht automatisch neu angelegt. Unter Linux werden fehlende Mounts unter `/mnt`, `/media` und `/run/media` sowie während der Laufzeit bereits bekannte verschwundene Mounts erkannt; darunter darf nicht versehentlich auf die Systemplatte aufgenommen werden. Bewusst lokal angelegte, ungemountete Aufnahmeordner unter diesen Mount-Verzeichnissen werden deshalb abgelehnt.
+
+**Wichtig:** Programmdateien, SQLite-Datenbank, temporäre Bewegungspuffer und Wiedergabe-Cache müssen auf der weiterhin verfügbaren Systemplatte liegen. Nur die fertigen Aufnahmen gehören auf das externe NVR-Laufwerk. Fallen Systemplatte, Datenbank oder der gesamte Host aus, kann die Web-App nicht unabhängig weiterarbeiten. Bei eigenen Mountpunkten außerhalb der genannten Verzeichnisse sollte zusätzlich das Betriebssystem sicherstellen, dass kein beschreibbares Ersatzverzeichnis auf der Systemplatte genutzt wird. Ein Neustart verliert die im Prozess gelernten Mountinformationen. Nicht aufgenommene Zeiträume während des Ausfalls lassen sich nicht nachträglich wiederherstellen.
+
+`npm run test:storage` simuliert einen synchron blockierten Dateisystemzugriff im Hilfsprozess und prüft parallel antwortendes HTTP, Zeitlimit, Rückkehr des Speichers, Prozessbegrenzung, Mountschutz, Byte-Range-Lesen sowie eine unveränderte Livequelle bei deaktivierter Aufnahme. Der Test läuft auch als Teil von `npm test`; er ersetzt keinen Ausfalltest mit dem eigenen NAS und dem verwendeten Mount-Typ.
+
 Unter `/nvr/storage` (bzw. über das Menü "Speicher") bietet ONVIFscanner vollständige Kontrolle über lokale und entfernte Speichermedien:
 
 - **Echtzeit-Speicheranzeige**:

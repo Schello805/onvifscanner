@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import fs from "fs";
-import fsp from "fs/promises";
 import path from "path";
 import { recordingFileTime } from "@/lib/recordingTime";
 import { recordingFile } from "@/lib/recordingFile";
+import { runStorageIO, type StorageFile } from "@/lib/nvr/storageIO";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,11 +50,7 @@ export async function GET(req: Request) {
 
     // Ensure default recording directory is always checked and exists
     const defaultDataDir = path.resolve(process.cwd(), "data", "recordings");
-    if (!fs.existsSync(defaultDataDir)) {
-      try {
-        fs.mkdirSync(defaultDataDir, { recursive: true });
-      } catch {}
-    }
+    await runStorageIO("mkdir", { path: defaultDataDir }).catch(() => undefined);
     const allTargets = [...storageTargets];
     if (!allTargets.some((t) => path.resolve(t.path) === defaultDataDir)) {
       allTargets.push({
@@ -75,9 +70,9 @@ export async function GET(req: Request) {
     if (singleClipId) {
       try {
         const resolved = await recordingFile(singleClipId);
-        if (fs.existsSync(resolved)) {
-          const stat = await fsp.stat(resolved);
-          if (stat.isFile()) {
+        {
+          const stat = await runStorageIO("stat", { path: resolved });
+          if (stat.isFile) {
             const filename = path.basename(resolved);
             const saved = await prisma.motionRecording.findFirst({
               where: { filePath: resolved, status: "ready" }, select: { startedAt: true, endedAt: true, cameraId: true },
@@ -120,38 +115,22 @@ export async function GET(req: Request) {
 
     for (const target of allTargets) {
       const targetDir = path.resolve(target.path);
-      if (!fs.existsSync(targetDir)) {
-        unavailableStorageTargets.push(target.name);
-        continue;
-      }
-
-      let cameraDirs: string[] = [];
+      let inventory: StorageFile[];
       try {
-        const entries = await fsp.readdir(targetDir, { withFileTypes: true });
-        cameraDirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+        inventory = (await runStorageIO<{ files: StorageFile[] }>("inventory", { path: targetDir, cameraId: filterCameraId, date: filterDate })).files;
       } catch {
         unavailableStorageTargets.push(target.name);
         continue;
       }
-
-      for (const camDir of cameraDirs) {
-        if (filterCameraId && camDir !== filterCameraId) continue;
-        const camPath = path.join(targetDir, camDir);
-
-        let files: string[] = [];
-        try {
-          files = await fsp.readdir(camPath);
-        } catch {
-          if (!unavailableStorageTargets.includes(target.name)) {
-            unavailableStorageTargets.push(target.name);
-          }
-          continue;
-        }
-
-        for (const file of files) {
-          if (file.startsWith(".") || /\.(?:partial|tmp)\./i.test(file)) continue;
-          if (!/\.(?:mp4|m4s|ts)$/i.test(file)) continue;
-
+      const folders = new Map<string, StorageFile[]>();
+      for (const item of inventory) {
+        const files = folders.get(item.cameraId) || [];
+        files.push(item);
+        folders.set(item.cameraId, files);
+      }
+      for (const [camDir, files] of folders) {
+        for (const item of files) {
+          const file = item.name;
           // Expected filename pattern: YYYY-MM-DD_HH-mm-ss...
           // e.g., 2026-10-09_12-30-00.mp4 or 2026-10-09_12-30-00-123456.mp4
           const dateMatch = file.match(/^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})/);
@@ -163,10 +142,9 @@ export async function GET(req: Request) {
             if (diffDays > 1) continue;
           }
 
-          const fullFilePath = path.join(camPath, file);
+          const fullFilePath = item.fullPath;
           try {
-            const stat = await fsp.stat(fullFilePath);
-            if (!stat.isFile()) continue;
+            const stat = item;
 
             const { dateStr, timeStr, timestamp: isoDate, startMs: baseStartMs } = recordingFileTime(file, stat.mtimeMs);
 
@@ -232,14 +210,15 @@ export async function GET(req: Request) {
           take: 500,
         });
 
-        for (const rec of dbMotionRecs) {
+        const availableRecords = dbMotionRecs.filter((record) => record.filePath && !allTargets.some((target) => unavailableStorageTargets.includes(target.name) && record.filePath!.startsWith(path.resolve(target.path) + path.sep)));
+        const savedStats = await runStorageIO<Array<{ path: string; isFile: boolean; size: number }>>("statMany", { paths: availableRecords.map((record) => record.filePath) });
+        const statsByPath = new Map(savedStats.map((stat) => [stat.path, stat]));
+        for (const rec of availableRecords) {
           if (!rec.filePath) continue;
           const clipId = Buffer.from(rec.filePath).toString("base64url");
-          if (!fs.existsSync(rec.filePath)) continue;
-
           try {
-            const stat = await fsp.stat(rec.filePath);
-            if (!stat.isFile()) continue;
+            const stat = statsByPath.get(rec.filePath);
+            if (!stat?.isFile) continue;
 
             const p = new Intl.DateTimeFormat("en-CA", {
               timeZone: process.env.TZ || "Europe/Berlin",
@@ -372,6 +351,15 @@ export async function GET(req: Request) {
   }
 }
 
+async function removeStorageFiles(files: string[]): Promise<string[]> {
+  const deleted: string[] = [];
+  for (let offset = 0; offset < files.length; offset += 200) {
+    const result = await runStorageIO<string[]>("unlinkMany", { paths: files.slice(offset, offset + 200) }).catch(() => []);
+    deleted.push(...result);
+  }
+  return deleted;
+}
+
 export async function DELETE(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
@@ -406,27 +394,11 @@ export async function DELETE(req: Request) {
     // Mode 1: Delete all recordings of specific camera(s) or all cameras
     if (deleteAll || cameraIds.length > 0) {
       for (const targetPath of targetPaths) {
-        if (!fs.existsSync(targetPath)) continue;
         try {
-          const entries = await fsp.readdir(targetPath, { withFileTypes: true });
-          for (const entry of entries) {
-            if (!entry.isDirectory()) continue;
-            const camId = entry.name;
-            if (!deleteAll && !cameraIds.includes(camId)) continue;
-
-            const camDirPath = path.join(targetPath, camId);
-            const files = await fsp.readdir(camDirPath).catch(() => []);
-            for (const file of files) {
-              if (file.endsWith(".mp4") || file.endsWith(".m4s")) {
-                try {
-                  const deletedPath = path.join(camDirPath, file);
-                  await fsp.unlink(deletedPath);
-                  deletedPaths.push(deletedPath);
-                  deletedCount++;
-                } catch {}
-              }
-            }
-          }
+          const files = (await runStorageIO<{ files: StorageFile[] }>("inventory", { path: targetPath })).files;
+          const removed = await removeStorageFiles(files.filter((file) => (deleteAll || cameraIds.includes(file.cameraId)) && /\.(?:mp4|m4s)$/i.test(file.name)).map((file) => file.fullPath));
+          deletedPaths.push(...removed);
+          deletedCount += removed.length;
         } catch {}
       }
 
@@ -451,6 +423,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Keine Clip- oder Kamera-ID(s) übergeben." }, { status: 400 });
     }
 
+    const approvedFiles: string[] = [];
     for (const id of clipIds) {
       try {
         const decodedPath = Buffer.from(id, "base64url").toString("utf-8");
@@ -459,13 +432,13 @@ export async function DELETE(req: Request) {
         const isAllowed = targetPaths.some((tp) => resolved.startsWith(tp));
         if (!isAllowed) continue;
 
-        if (fs.existsSync(resolved)) {
-          await fsp.unlink(resolved);
-          deletedPaths.push(resolved);
-          deletedCount++;
-        }
+        approvedFiles.push(resolved);
       } catch {}
     }
+
+    const removed = await removeStorageFiles(approvedFiles);
+    deletedPaths.push(...removed);
+    deletedCount += removed.length;
 
     if (deletedPaths.length) {
       await prisma.motionRecording.updateMany({

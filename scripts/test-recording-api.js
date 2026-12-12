@@ -27,12 +27,14 @@ async function main() {
     await fs.utimes(file, new Date('2026-10-22T08:00:15Z'), new Date('2026-10-22T08:00:15Z'));
     await fs.writeFile(path.join(root, '.2026-10-22_10-00-00.partial.mp4'), 'unfinished');
     const saved = { filePath: file, cameraId: 'camera', startedAt: new Date('2026-10-22T08:00:00.245Z'), endedAt: new Date('2026-10-22T08:00:14.745Z') };
+    const storageTargets = [];
     const prisma = {
       camera: { findMany: async () => [{ id: 'camera', name: 'Testkamera', recordSegmentMinutes: 15 }] },
-      storageTarget: { findMany: async () => [] },
+      storageTarget: { findMany: async () => storageTargets },
       motionRecording: { findMany: async () => [saved], findFirst: async ({ where }) => where.filePath === file ? saved : null },
     };
     const imports = { '@/lib/db': { prisma } };
+    imports['@/lib/nvr/storageIO'] = await load('src/lib/nvr/storageIO.ts', {});
     imports['@/lib/recordingTime'] = await load('src/lib/recordingTime.ts', {});
     imports['@/lib/recordingFile'] = await load('src/lib/recordingFile.ts', imports);
     const { GET } = await load('src/app/api/nvr/recordings/route.ts', imports);
@@ -53,6 +55,11 @@ async function main() {
     const outside = Buffer.from(path.join(directory, 'unapproved.mp4')).toString('base64url');
     await fs.writeFile(path.join(directory, 'unapproved.mp4'), 'outside');
     assert.equal((await GET(new Request(`http://localhost/api/nvr/recordings?clipId=${outside}`))).status, 403);
+    storageTargets.push({ id: 'offline', name: 'NVR offline', path: path.join(directory, 'missing-nvr'), enabled: true });
+    const partial = await (await GET(new Request('http://localhost/api/nvr/recordings?date=2026-10-22'))).json();
+    assert.equal(partial.partial, true);
+    assert.deepEqual(partial.unavailableStorageTargets, ['NVR offline']);
+    assert.equal(partial.clips.length, 1);
     console.log('Recording API tests passed: verified metadata, hidden partial files, missing clips and storage boundaries.');
   } finally {
     process.chdir(previousDirectory);

@@ -1,3 +1,4 @@
+import { runStorageIO } from "@/lib/nvr/storageIO";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import fs from "fs";
@@ -41,7 +42,7 @@ export async function POST(req: Request) {
       include: { camera: true },
     });
 
-    if (motionRec && motionRec.filePath && fs.existsSync(motionRec.filePath)) {
+    if (motionRec && motionRec.filePath && await runStorageIO("stat", { path: motionRec.filePath }).then(() => true, () => false)) {
       sourcePath = motionRec.filePath;
       cameraName = motionRec.camera.name || "Kamera";
       startTimeStr = motionRec.startedAt.toISOString().replace("T", " ").slice(0, 19);
@@ -52,12 +53,12 @@ export async function POST(req: Request) {
       });
       const basePath = defaultStorage?.path || path.join(process.cwd(), "data", "recordings");
       const candidate = path.join(basePath, clipId);
-      if (fs.existsSync(candidate)) {
+      if (await runStorageIO("stat", { path: candidate }).then(() => true, () => false)) {
         sourcePath = candidate;
       }
     }
 
-    if (!sourcePath || !fs.existsSync(sourcePath)) {
+    if (!sourcePath || !await runStorageIO("stat", { path: sourcePath }).then(() => true, () => false)) {
       return NextResponse.json({ error: "Videodatei nicht gefunden" }, { status: 404 });
     }
 
@@ -65,7 +66,7 @@ export async function POST(req: Request) {
 
     // 2. Burn timestamp overlay if requested
     if (overlay) {
-      const sourceStat = await fsp.stat(sourcePath);
+      const sourceStat = await runStorageIO("stat", { path: sourcePath });
       const hash = crypto
         .createHash("sha256")
         .update(`${sourcePath}:${sourceStat.size}:${sourceStat.mtimeMs}:overlay`)

@@ -13,7 +13,7 @@ async function loadTypescript(filename, imports = {}) {
   const loaded = new Module(absolute, module);
   loaded.filename = absolute;
   loaded.paths = module.paths;
-  loaded.require = (name) => imports[name] || Module.prototype.require.call(loaded, name);
+  loaded.require = (name) => imports[name] || (name === '@/lib/nvr/storageIO' ? require('./storage-io') : Module.prototype.require.call(loaded, name));
   loaded._compile(compiled.outputText, absolute);
   return loaded.exports;
 }

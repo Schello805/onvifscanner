@@ -51,6 +51,7 @@ async function main() {
     const open = path.join(buffer, filename(new Date(start.getTime() + 15_000)));
     await fs.copyFile(source, open);
     await fs.utimes(open, new Date(Date.now() - 30_000), new Date(Date.now() - 30_000));
+    await fs.mkdir(path.join(directory, 'archive'));
     await recorder.processCamera(camera, path.join(directory, 'archive'), [record]);
     assert.equal(record.status, 'ready');
     assert.equal(record.startedAt.getTime(), start.getTime());

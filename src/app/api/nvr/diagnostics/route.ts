@@ -1,3 +1,4 @@
+import { runStorageIO, type StorageFile } from "@/lib/nvr/storageIO";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { effectiveRecordingMode } from "@/lib/recordingPolicy";
@@ -111,45 +112,19 @@ export async function GET() {
 
     for (const target of checkTargets) {
       const resolved = path.resolve(target.path);
-      const exists = fs.existsSync(resolved);
+      let exists = false;
       let writable = false;
       let freeGb = 0;
       let filesCount = 0;
-
-      if (exists) {
-        try {
-          await fsp.access(resolved, fs.constants.W_OK);
-          writable = true;
-        } catch {}
-
-        try {
-          const statfs = fs.statfsSync(resolved);
-          freeGb = Math.round((Number(statfs.bavail) * (statfs.bsize || 4096)) / (1024 ** 3) * 10) / 10;
-        } catch {}
-
-        // Scan files up to depth 2
-        try {
-          const walk = async (dir: string, depth = 0) => {
-            const entries = await fsp.readdir(dir, { withFileTypes: true });
-            for (const entry of entries) {
-              const full = path.join(dir, entry.name);
-              if (entry.isDirectory() && depth < 2) {
-                await walk(full, depth + 1);
-              } else if (entry.isFile() && /\.(?:mp4|m4s|ts)$/i.test(entry.name)) {
-                filesCount += 1;
-                if (diagnostics.diskFiles.length < 25) {
-                  const stat = await fsp.stat(full).catch(() => null);
-                  diagnostics.diskFiles.push(
-                    `${path.relative(resolved, full)} (${stat ? `${Math.round(stat.size / 1024 / 1024 * 10) / 10} MB` : "?"})`
-                  );
-                }
-              }
-            }
-          };
-          await walk(resolved, 0);
-        } catch {}
-      }
-
+      let storageError;
+      try {
+        const result = await runStorageIO<{ files: StorageFile[]; freeBytes: number }>("inventory", { path: resolved, recursive: true });
+        exists = true;
+        filesCount = result.files.length;
+        freeGb = Math.round(result.freeBytes / 1024 ** 3 * 10) / 10;
+        for (const file of result.files.slice(0, Math.max(0, 25 - diagnostics.diskFiles.length))) diagnostics.diskFiles.push(path.relative(resolved, file.fullPath));
+        writable = await runStorageIO("probe", { path: resolved }).then(() => true, () => false);
+      } catch (error) { storageError = error instanceof Error ? error.message : String(error); }
       diagnostics.storage.push({
         name: target.name,
         path: resolved,
@@ -157,6 +132,7 @@ export async function GET() {
         writable,
         freeGb,
         filesCount,
+        error: storageError,
       });
     }
   } catch (err: any) {

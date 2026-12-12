@@ -125,6 +125,7 @@ export default function CameraWallPage() {
   const [recordLoading, setRecordLoading] = useState<Set<string>>(new Set());
   const [batchRecordLoading, setBatchRecordLoading] = useState(false);
   const [storageTargets, setStorageTargets] = useState<Array<{ id: string; name: string; path: string; isDefault: boolean }>>([]);
+  const [storageWarnings, setStorageWarnings] = useState<string[]>([]);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [activityLogOpen, setActivityLogOpen] = useState(false);
@@ -161,14 +162,25 @@ export default function CameraWallPage() {
 
   useEffect(() => {
     setMounted(true);
-    fetch("/api/nvr/storage", { cache: "no-store" })
+    let disposed = false;
+    let controller: AbortController | undefined;
+    const refreshStorage = () => {
+      controller = new AbortController();
+      const timeout = window.setTimeout(() => controller?.abort(), 8000);
+      fetch("/api/nvr/storage?summary=1", { cache: "no-store", signal: controller.signal })
       .then((res) => res.json())
       .then((data) => {
-        if (data.targets && Array.isArray(data.targets)) {
+        if (!disposed && data.targets && Array.isArray(data.targets)) {
           setStorageTargets(data.targets);
+          setStorageWarnings(data.targets.filter((target: { enabled: boolean; stats?: { isOnline?: boolean } }) => target.enabled && !target.stats?.isOnline).map((target: { name: string }) => target.name));
         }
       })
-      .catch(() => {});
+      .catch(() => { if (!disposed) setStorageWarnings(["Speicherstatus nicht erreichbar"]); })
+      .finally(() => window.clearTimeout(timeout));
+    };
+    refreshStorage();
+    const timer = window.setInterval(refreshStorage, 30000);
+    return () => { disposed = true; window.clearInterval(timer); controller?.abort(); };
   }, []);
 
   const loadActivityLog = useCallback(async () => {
@@ -1298,6 +1310,11 @@ export default function CameraWallPage() {
       ref={wallRef}
       className={`camera-wall min-h-[70vh] rounded-2xl bg-slate-950 p-2 sm:p-4 ${mobileFocusMode ? "mobile-monitor-mode" : ""}`}
     >
+      {storageWarnings.length > 0 && (
+        <div role="status" className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          Aufnahmespeicher nicht verfügbar: {storageWarnings.join(", ")}. Aufnahmen können pausiert sein. Livebilder bleiben unabhängig davon verfügbar.
+        </div>
+      )}
       <div className={`camera-wall-toolbar mb-2.5 sm:mb-3.5 ${(isFullscreen && !controlsVisible) || mobileFocusMode ? "hidden" : "block"}`}>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
           <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap min-w-0">
@@ -1312,7 +1329,7 @@ export default function CameraWallPage() {
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
                 </span>
                 <span className="whitespace-nowrap">
-                  {cameras.filter((camera) => effectiveRecordingMode(camera) !== "off").length} REC aktiv
+                  {cameras.filter((camera) => effectiveRecordingMode(camera) !== "off").length} REC {storageWarnings.length ? "· Speicher prüfen" : "aktiv"}
                 </span>
                 <button
                   type="button"

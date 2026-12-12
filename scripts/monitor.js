@@ -5,6 +5,7 @@ const { MotionRecorder, BUFFER_SEGMENT_SECONDS, RECORDING_COMPLETE_COMMAND, moti
 const { sendCameraNotification } = require('./ntfy');
 const { ObjectDetector } = require('./object-detector');
 const { mediaSourceConfig } = require('./legacy-rtsp-source');
+const { runStorageIO } = require('./storage-io');
 const { readLicensePlates } = require('./license-plate-reader');
 const { findKnownEntity, touchKnownEntity } = require('./known-entities');
 const { matchKnownPersons } = require('./face-recognizer');
@@ -907,8 +908,9 @@ function normalizeRecordPath(p) {
 }
 
 async function syncMediaMtxPaths(cameras) {
+  const mediaFetch = (url, options = {}) => fetch(url, { ...options, signal: AbortSignal.timeout(3000) });
   try {
-    const listRes = await fetch('http://127.0.0.1:9997/v3/config/paths/list');
+    const listRes = await mediaFetch('http://127.0.0.1:9997/v3/config/paths/list');
     if (!listRes.ok) {
       console.warn(`[MediaMTX Sync] MediaMTX API antwortete mit HTTP ${listRes.status}`);
       return;
@@ -922,6 +924,7 @@ async function syncMediaMtxPaths(cameras) {
     const defaultStoragePath = defaultStorage?.path || require('path').join(process.cwd(), 'data', 'recordings');
 
     const desiredPaths = {};
+    const storageChecks = new Map();
     for (const cam of cameras) {
       let uris = Array.isArray(cam.streamUris) ? cam.streamUris : [];
       if (!Array.isArray(cam.streamUris) && typeof cam.streamUris === 'string') {
@@ -943,11 +946,11 @@ async function syncMediaMtxPaths(cameras) {
         }
 
         const recordMode = effectiveRecordingMode(cam);
-        const recordingActive = recordMode !== 'off';
+        const recordingRequested = recordMode !== 'off';
+        let recordingActive = recordingRequested;
         let recordPath = null;
         let segmentDuration = "15m";
         if (recordingActive) {
-          const fs = require('fs');
           const path = require('path');
           let targetDir = defaultStoragePath;
           if (cam.storageTarget && cam.storageTarget.enabled) {
@@ -956,20 +959,25 @@ async function syncMediaMtxPaths(cameras) {
             const target = await prisma.storageTarget.findUnique({ where: { id: cam.storageTargetId } });
             if (target && target.enabled) targetDir = target.path;
           }
-          const camRecordDir = path.join(targetDir, cam.id);
-          if (!fs.existsSync(camRecordDir)) {
-            try {
-              fs.mkdirSync(camRecordDir, { recursive: true });
-            } catch (err) {
-              console.error(`[MediaMTX Sync] Fehler beim Erstellen des Aufnahme-Verzeichnisses ${camRecordDir}:`, err?.message || err);
-            }
+          if (!storageChecks.has(targetDir)) {
+            storageChecks.set(targetDir, (async () => {
+              try {
+                if (targetDir === path.join(process.cwd(), 'data', 'recordings')) await runStorageIO('mkdir', { path: targetDir });
+                await runStorageIO('probe', { path: targetDir });
+                return true;
+              } catch (error) {
+                console.warn('[Storage] Aufnahme pausiert; Livebilder bleiben aktiv:', targetDir, error.message);
+                return false;
+              }
+            })());
           }
+          recordingActive = await storageChecks.get(targetDir);
           recordPath = path.join(targetDir, cam.id, '%Y-%m-%d_%H-%M-%S-%f');
           segmentDuration = `${Math.max(1, cam.recordSegmentMinutes || 15)}m`;
         }
 
         desiredPaths[cam.id] = {
-          ...mediaSourceConfig({ camera: cam, uri: originalUri, source: uri, alwaysOn: recordingActive }),
+          ...mediaSourceConfig({ camera: cam, uri: originalUri, source: uri, alwaysOn: recordingRequested }),
           record: recordingActive,
           runOnRecordSegmentComplete: '',
           ...(recordingActive ? {
@@ -989,7 +997,7 @@ async function syncMediaMtxPaths(cameras) {
     for (const [id, config] of Object.entries(desiredPaths)) {
       const existing = currentPaths.find(p => p.name === id);
       if (!existing) {
-        const addRes = await fetch(`http://127.0.0.1:9997/v3/config/paths/add/${encodeURIComponent(id)}`, {
+        const addRes = await mediaFetch(`http://127.0.0.1:9997/v3/config/paths/add/${encodeURIComponent(id)}`, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(config)
@@ -1023,7 +1031,7 @@ async function syncMediaMtxPaths(cameras) {
 
         if (needsPatch) {
           console.log(`[MediaMTX Sync] Pfad ${id} wird aktualisiert (Aufnahme=${Boolean(config.record)}, Segment=${config.recordSegmentDuration}).`);
-          const patchRes = await fetch(`http://127.0.0.1:9997/v3/config/paths/patch/${encodeURIComponent(id)}`, {
+          const patchRes = await mediaFetch(`http://127.0.0.1:9997/v3/config/paths/patch/${encodeURIComponent(id)}`, {
             method: 'PATCH',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(config)
@@ -1048,7 +1056,7 @@ async function syncMediaMtxPaths(cameras) {
        }
 
        if (!desiredPaths[p.name]) {
-          await fetch(`http://127.0.0.1:9997/v3/config/paths/delete/${encodeURIComponent(p.name)}`, { method: 'DELETE' }).catch(()=>null);
+          await mediaFetch(`http://127.0.0.1:9997/v3/config/paths/delete/${encodeURIComponent(p.name)}`, { method: 'DELETE' }).catch(()=>null);
        }
     }
   } catch (e) {
@@ -1056,141 +1064,27 @@ async function syncMediaMtxPaths(cameras) {
   }
 }
 
+let retentionRunning = false;
 async function runRetentionJob() {
+  if (retentionRunning) return;
+  retentionRunning = true;
   try {
-    const fs = require('fs');
-    const fsp = require('fs/promises');
-    const path = require('path');
     const targets = await prisma.storageTarget.findMany({ where: { enabled: true } });
-
-    let totalDeleted = 0;
-    let totalFreed = 0;
     const results = [];
-
     for (const target of targets) {
-      if (!fs.existsSync(target.path)) continue;
-
-      let targetDeleted = 0;
-      let targetFreed = 0;
-      const deletedPaths = [];
-
-      const clips = [];
-      const walk = async (dir) => {
-        const entries = await fsp.readdir(dir, { withFileTypes: true });
-        for (const entry of entries) {
-          if (entry.name.startsWith('.')) continue;
-          const fullPath = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            await walk(fullPath);
-          } else if (entry.isFile() && (entry.name.endsWith('.mp4') || entry.name.endsWith('.m4s') || entry.name.endsWith('.ts'))) {
-            try {
-              const stat = await fsp.stat(fullPath);
-              clips.push({ fullPath, mtimeMs: stat.mtimeMs, size: stat.size });
-            } catch {}
-          }
-        }
-      };
-
-      await walk(target.path);
-      clips.sort((a, b) => a.mtimeMs - b.mtimeMs);
-
-      const now = Date.now();
-      const maxAgeMs = target.maxDays > 0 ? target.maxDays * 86_400_000 : Infinity;
-
-      // 1. Delete files older than maxDays
-      const remainingClips = [];
-      for (const clip of clips) {
-        if (now - clip.mtimeMs > maxAgeMs) {
-          try {
-            await fsp.unlink(clip.fullPath);
-            deletedPaths.push(clip.fullPath);
-            targetDeleted++;
-            targetFreed += clip.size;
-          } catch {}
-        } else {
-          remainingClips.push(clip);
-        }
+      try {
+        const result = await runStorageIO('retention', { path: target.path, maxDays: target.maxDays, minFreeSpaceGb: target.minFreeSpaceGb });
+        if (result.deletedPaths.length) await prisma.motionRecording.updateMany({ where: { filePath: { in: result.deletedPaths } }, data: { status: 'deleted', filePath: null } });
+        results.push({ targetId: target.id, name: target.name, deletedFiles: result.deletedFiles, freedBytes: result.freedBytes });
+      } catch (error) {
+        results.push({ targetId: target.id, name: target.name, deletedFiles: 0, freedBytes: 0, error: error.message });
+        console.warn('[Storage] Bereinigung übersprungen:', target.name, error.message);
       }
-
-      // 2. Check emergency buffer (minFreeSpaceGb)
-      if (target.minFreeSpaceGb > 0) {
-        try {
-          const statfs = fs.statfsSync(target.path);
-          let currentFreeBytes = Number(statfs.bavail) * (statfs.bsize || 4096);
-          const minFreeBytes = target.minFreeSpaceGb * 1024 * 1024 * 1024;
-          // CRITICAL SAFEGUARD: Never delete clips younger than 48 hours under emergency free space!
-          // Deleting today's/yesterday's fresh footage when the OS or partition is tight causes catastrophic loss of recent evidence.
-          const emergencyProtectCutoff = now - 48 * 3600 * 1000;
-          for (const clip of remainingClips) {
-            if (currentFreeBytes >= minFreeBytes) break;
-            if (clip.mtimeMs >= emergencyProtectCutoff) {
-              console.warn(`[Retention] Target "${target.name}": Speicherplatz knapp (${(currentFreeBytes / 1e9).toFixed(2)} GB frei, Min: ${target.minFreeSpaceGb} GB). Verbleibende Aufnahmen der letzten 48 Stunden werden geschützt.`);
-              break;
-            }
-            try {
-              await fsp.unlink(clip.fullPath);
-              deletedPaths.push(clip.fullPath);
-              targetDeleted++;
-              targetFreed += clip.size;
-              currentFreeBytes += clip.size;
-            } catch {}
-          }
-        } catch {}
-      }
-
-      // 3. Clean empty subdirectories recursively (preserving camera root folders)
-      const cleanEmptyDirs = async (dir, depth = 0) => {
-        try {
-          const entries = await fsp.readdir(dir, { withFileTypes: true });
-          for (const entry of entries) {
-            if (entry.isDirectory()) {
-              await cleanEmptyDirs(path.join(dir, entry.name), depth + 1);
-            }
-          }
-          // Do NOT remove target.path itself, and do NOT remove direct camera subdirectories (depth === 1)
-          if (dir !== target.path && depth > 1) {
-            const rem = await fsp.readdir(dir);
-            if (rem.length === 0) await fsp.rmdir(dir);
-          }
-        } catch {}
-      };
-      await cleanEmptyDirs(target.path, 0);
-
-      if (deletedPaths.length) {
-        await prisma.motionRecording.updateMany({
-          where: { filePath: { in: deletedPaths } },
-          data: { status: 'deleted', filePath: null },
-        }).catch(() => undefined);
-      }
-
-      totalDeleted += targetDeleted;
-      totalFreed += targetFreed;
-      results.push({
-        targetId: target.id,
-        name: target.name,
-        deletedFiles: targetDeleted,
-        freedBytes: targetFreed,
-      });
     }
-
-    // Persist status to data/retention_status.json
-    try {
-      const statusFilePath = path.join(process.cwd(), 'data', 'retention_status.json');
-      const statusData = {
-        lastRun: new Date().toISOString(),
-        totalDeletedFiles: totalDeleted,
-        totalFreedBytes: totalFreed,
-        results,
-      };
-      await fsp.writeFile(statusFilePath, JSON.stringify(statusData, null, 2), 'utf8');
-    } catch {}
-
-    if (totalDeleted > 0) {
-      console.log(`[Retention Watchdog] 🧹 Bereinigung: ${totalDeleted} Dateien gelöscht, ${Math.round(totalFreed / 1024 / 1024)} MB freigegeben.`);
-    }
-  } catch (err) {
-    console.error('Retention Job Error:', err);
-  }
+    const status = { lastRun: new Date().toISOString(), totalDeletedFiles: results.reduce((sum, item) => sum + item.deletedFiles, 0), totalFreedBytes: results.reduce((sum, item) => sum + item.freedBytes, 0), results };
+    await require('node:fs/promises').writeFile(require('node:path').join(process.cwd(), 'data', 'retention_status.json'), JSON.stringify(status), 'utf8').catch(() => undefined);
+  } catch (error) { console.warn('[Storage] Bereinigung fehlgeschlagen:', error.message); }
+  finally { retentionRunning = false; }
 }
 
 function startMonitor() {

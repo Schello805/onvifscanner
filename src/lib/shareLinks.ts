@@ -2,6 +2,7 @@ import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
 import crypto from "crypto";
+import { runStorageIO } from "@/lib/nvr/storageIO";
 
 export type SharedLink = {
   token: string;
@@ -79,9 +80,8 @@ export async function getValidShareLink(token: string): Promise<SharedLink | nul
   }
 
   // Check if file still exists on disk
-  if (!fs.existsSync(item.filePath)) {
-    return null;
-  }
+  try { await runStorageIO("stat", { path: item.filePath }); }
+  catch { return null; }
 
   return item;
 }

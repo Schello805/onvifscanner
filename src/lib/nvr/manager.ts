@@ -3,7 +3,7 @@ import { isPrivateIpv4 } from "@/lib/net/ip";
 import { decryptSecret } from "@/lib/security";
 import { mediaSourceConfig } from "@/lib/mediaSource";
 import path from "path";
-import fs from "fs";
+import { runStorageIO } from "./storageIO";
 import { ensureDefaultStorageTarget } from "./storage";
 import { effectiveRecordingMode, type RecordingMode } from "@/lib/recordingPolicy";
 
@@ -114,21 +114,21 @@ export async function syncCameraWithMediaMtx(cameraId: string): Promise<{ ok: bo
     }
 
     const cameraRecordDir = path.join(targetPath, camera.id);
-    if (!fs.existsSync(cameraRecordDir)) {
-      try {
-        fs.mkdirSync(cameraRecordDir, { recursive: true });
-      } catch (err) {
-        console.warn("Failed creating camera record dir", cameraRecordDir, err);
+    const recordingRequested = effectiveRecordingMode(camera) !== "off";
+    let recordingActive = recordingRequested;
+    let storageWarning: string | undefined;
+    if (recordingRequested) {
+      try { await runStorageIO("probe", { path: targetPath }); }
+      catch (error) {
+        recordingActive = false;
+        storageWarning = `Aufnahme pausiert; Livebilder bleiben verfügbar. ${error instanceof Error ? error.message : String(error)}`;
       }
     }
-
-    const recordingActive = effectiveRecordingMode(camera) !== "off";
-    fs.mkdirSync(cameraRecordDir, { recursive: true });
     const segmentDuration = `${Math.max(1, camera.recordSegmentMinutes || 15)}m`;
     const recordPattern = path.join(cameraRecordDir, "%Y-%m-%d_%H-%M-%S-%f");
 
     const mtxConfig: Record<string, any> = {
-      ...mediaSourceConfig({ camera, uri: rawStreamUri, source: sourceUrl, alwaysOn: recordingActive }),
+      ...mediaSourceConfig({ camera, uri: rawStreamUri, source: sourceUrl, alwaysOn: recordingRequested }),
       record: recordingActive,
       runOnRecordSegmentComplete: "",
       ...(recordingActive
@@ -167,7 +167,7 @@ export async function syncCameraWithMediaMtx(cameraId: string): Promise<{ ok: bo
         return { ok: false, message: `MediaMTX HTTP ${res.status}: ${detail}` };
       }
 
-      return { ok: true };
+      return { ok: true, message: storageWarning };
     } finally {
       clearTimeout(timeout);
     }

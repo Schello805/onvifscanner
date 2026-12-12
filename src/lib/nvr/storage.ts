@@ -1,10 +1,10 @@
 import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
-import os from "os";
 import { execFile } from "child_process";
 import util from "util";
 import { prisma } from "@/lib/db";
+import { runStorageIO } from "./storageIO";
 
 const execFileAsync = util.promisify(execFile);
 
@@ -68,8 +68,8 @@ export async function ensureDefaultStorageTarget() {
     }
 
     // Ensure directory exists
-    if (!fs.existsSync(defaultTarget.path)) {
-      await fsp.mkdir(defaultTarget.path, { recursive: true });
+    if (path.resolve(defaultTarget.path) === DEFAULT_RECORDINGS_DIR) {
+      await runStorageIO("mkdir", { path: DEFAULT_RECORDINGS_DIR });
     }
 
     return defaultTarget;
@@ -82,104 +82,15 @@ export async function ensureDefaultStorageTarget() {
 /**
  * Calculates disk stats and recording file counts for a directory.
  */
-export async function getStorageStats(targetPath: string): Promise<StorageStats> {
-  const result: StorageStats = {
-    path: targetPath,
-    exists: false,
-    writable: false,
-    isOnline: false,
-    totalBytes: 0,
-    freeBytes: 0,
-    usedBytes: 0,
-    usagePercent: 0,
-    recordingsCount: 0,
-    recordingsSizeBytes: 0,
-  };
-
+export async function getStorageStats(targetPath: string, summary = false): Promise<StorageStats> {
+  const result: StorageStats = { path: targetPath, exists: false, writable: false, isOnline: false, totalBytes: 0, freeBytes: 0, usedBytes: 0, usagePercent: 0, recordingsCount: 0, recordingsSizeBytes: 0 };
   try {
-    if (!fs.existsSync(targetPath)) {
-      result.error = "Verzeichnis existiert nicht.";
-      return result;
-    }
-    result.exists = true;
-
-    // Test write permission
-    const testFile = path.join(targetPath, `.onvif_probe_${Date.now()}`);
-    try {
-      await fsp.writeFile(testFile, "probe");
-      await fsp.unlink(testFile);
-      result.writable = true;
-      result.isOnline = true;
-    } catch (writeErr: any) {
-      result.writable = false;
-      result.error = `Keine Schreibrechte: ${writeErr?.message || writeErr}`;
-      return result;
-    }
-
-    // Get disk space via statfs
-    try {
-      const statfs = fs.statfsSync(targetPath);
-      const bsize = statfs.bsize || 4096;
-      result.totalBytes = Number(statfs.blocks) * bsize;
-      result.freeBytes = Number(statfs.bavail) * bsize;
-      result.usedBytes = Math.max(0, result.totalBytes - result.freeBytes);
-      result.usagePercent = result.totalBytes > 0
-        ? Math.round((result.usedBytes / result.totalBytes) * 100)
-        : 0;
-    } catch (statfsErr) {
-      console.warn("statfs failed on targetPath", targetPath, statfsErr);
-    }
-
-    // Scan recordings count and total size
-    try {
-      let oldestMtime = Date.now();
-      let newestMtime = 0;
-
-      const scanDir = async (dir: string): Promise<{ count: number; size: number }> => {
-        let count = 0;
-        let size = 0;
-        const entries = await fsp.readdir(dir, { withFileTypes: true });
-        for (const entry of entries) {
-          if (entry.name.startsWith(".")) continue;
-          const fullPath = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            const sub = await scanDir(fullPath);
-            count += sub.count;
-            size += sub.size;
-          } else if (entry.isFile() && (entry.name.endsWith(".mp4") || entry.name.endsWith(".m4s") || entry.name.endsWith(".ts"))) {
-            count++;
-            try {
-              const fileStat = await fsp.stat(fullPath);
-              size += fileStat.size;
-              const mtime = fileStat.mtimeMs;
-              if (mtime < oldestMtime) oldestMtime = mtime;
-              if (mtime > newestMtime) newestMtime = mtime;
-            } catch {}
-          }
-        }
-        return { count, size };
-      };
-
-      const { count, size } = await scanDir(targetPath);
-      result.recordingsCount = count;
-      result.recordingsSizeBytes = size;
-
-      if (count > 0 && size > 0 && newestMtime > 0) {
-        const timespanDays = Math.max(0.25, (newestMtime - oldestMtime) / (1000 * 60 * 60 * 24));
-        const dailyRate = Math.round(size / timespanDays);
-        result.estimatedDailyBytes = dailyRate;
-        if (dailyRate > 0 && result.freeBytes > 0) {
-          result.estimatedDaysRemaining = Math.max(1, Math.floor(result.freeBytes / dailyRate));
-        } else {
-          result.estimatedDaysRemaining = null;
-        }
-      }
-    } catch {}
-
-    return result;
-  } catch (err: any) {
-    result.error = err?.message || String(err);
-    return result;
+    const basic = await runStorageIO("probe", { path: targetPath });
+    const stats = summary ? basic : await runStorageIO("stats", { path: targetPath }).catch((error: Error) => ({ ...basic, error: `Archivstatistik nicht verfügbar: ${error.message}` }));
+    const usedBytes = Math.max(0, stats.totalBytes - stats.freeBytes);
+    return { ...result, ...stats, exists: true, writable: true, isOnline: true, usedBytes, usagePercent: stats.totalBytes ? Math.round(100 * usedBytes / stats.totalBytes) : 0 };
+  } catch (error) {
+    return { ...result, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -187,80 +98,10 @@ export async function getStorageStats(targetPath: string): Promise<StorageStats>
  * Discovers available disk volumes / mount points on the host system.
  */
 export async function discoverSystemVolumes(): Promise<DiscoveredVolume[]> {
-  const volumes: DiscoveredVolume[] = [];
-  const configuredTargets = await prisma.storageTarget.findMany({ select: { path: true } });
-  const configuredPaths = new Set(configuredTargets.map((t) => path.resolve(t.path)));
-
-  const isMac = os.platform() === "darwin";
-  const searchDirs: string[] = [];
-
-  if (isMac) {
-    searchDirs.push("/Volumes");
-  } else {
-    searchDirs.push("/media", "/mnt", "/run/media");
-  }
-
-  // 1. Always offer default internal data directory
-  const localDefault = path.resolve(DEFAULT_RECORDINGS_DIR);
-  try {
-    let total = 0;
-    let free = 0;
-    try {
-      const statfs = fs.statfsSync(process.cwd());
-      total = Number(statfs.blocks) * (statfs.bsize || 4096);
-      free = Number(statfs.bavail) * (statfs.bsize || 4096);
-    } catch {}
-    volumes.push({
-      name: "Interner Speicher (App-Verzeichnis)",
-      path: localDefault,
-      suggestedPath: localDefault,
-      totalBytes: total,
-      freeBytes: free,
-      isAlreadyConfigured: configuredPaths.has(localDefault),
-    });
-  } catch {}
-
-  // 2. Discover system mounts
-  for (const root of searchDirs) {
-    try {
-      if (!fs.existsSync(root)) continue;
-      const entries = await fsp.readdir(root, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.name.startsWith(".")) continue;
-        if (entry.name === "Recovery" || entry.name.includes("TimeMachine") || entry.name.includes("localsnapshots")) continue;
-
-        const volumePath = path.join(root, entry.name);
-        try {
-          const stat = await fsp.stat(volumePath);
-          if (!stat.isDirectory()) continue;
-
-          let total = 0;
-          let free = 0;
-          try {
-            const statfs = fs.statfsSync(volumePath);
-            total = Number(statfs.blocks) * (statfs.bsize || 4096);
-            free = Number(statfs.bavail) * (statfs.bsize || 4096);
-          } catch {}
-
-          const suggestedPath = path.join(volumePath, "onvif-recordings");
-          const isConfigured = configuredPaths.has(path.resolve(volumePath)) || configuredPaths.has(path.resolve(suggestedPath));
-
-          volumes.push({
-            name: entry.name,
-            path: volumePath,
-            suggestedPath,
-            totalBytes: total,
-            freeBytes: free,
-            isAlreadyConfigured: isConfigured,
-          });
-        } catch {}
-      }
-    } catch (scanErr) {
-      console.warn("Failed scanning mount dir", root, scanErr);
-    }
-  }
-
-  return volumes;
+  const configured = await prisma.storageTarget.findMany({ select: { path: true } });
+  const paths = new Set(configured.map((target) => path.resolve(target.path)));
+  const volumes = await runStorageIO<DiscoveredVolume[]>("discover");
+  return volumes.map((volume) => ({ ...volume, isAlreadyConfigured: paths.has(volume.path) || paths.has(volume.suggestedPath) }));
 }
 
 const BLOCKED_SYSTEM_PREFIXES = [
@@ -337,79 +178,15 @@ export function validateStorageTargetPath(targetPath: string): {
 /**
  * Tests an arbitrary path for existence and write permissions.
  */
-export async function testStoragePath(
-  targetPath: string,
-  autoCreate = false
-): Promise<{
-  ok: boolean;
-  exists: boolean;
-  writable: boolean;
-  created: boolean;
-  totalBytes: number;
-  freeBytes: number;
-  error?: string;
-}> {
-  const res = {
-    ok: false,
-    exists: false,
-    writable: false,
-    created: false,
-    totalBytes: 0,
-    freeBytes: 0,
-    error: undefined as string | undefined,
-  };
-
+export async function testStoragePath(targetPath: string, autoCreate = false) {
+  const result = { ok: false, exists: false, writable: false, created: false, totalBytes: 0, freeBytes: 0, error: undefined as string | undefined };
+  const check = validateStorageTargetPath(targetPath);
+  if (!check.ok) return { ...result, error: check.error };
   try {
-    const check = validateStorageTargetPath(targetPath);
-    if (!check.ok) {
-      res.error = check.error;
-      return res;
-    }
-    const resolved = check.resolved;
-    let exists = fs.existsSync(resolved);
-
-    if (!exists && autoCreate) {
-      try {
-        await fsp.mkdir(resolved, { recursive: true });
-        res.created = true;
-        exists = true;
-      } catch (mkdirErr: any) {
-        res.error = `Ordner konnte nicht erstellt werden: ${mkdirErr?.message || mkdirErr}`;
-        return res;
-      }
-    }
-
-    res.exists = exists;
-    if (!exists) {
-      res.error = "Der angegebene Pfad existiert nicht auf dem System.";
-      return res;
-    }
-
-    // Test write permission
-    const testFile = path.join(resolved, `.test_write_${Date.now()}`);
-    try {
-      await fsp.writeFile(testFile, "test-write");
-      await fsp.unlink(testFile);
-      res.writable = true;
-    } catch (writeErr: any) {
-      res.writable = false;
-      res.error = `Keine Schreibberechtigung in diesem Ordner: ${writeErr?.message || writeErr}`;
-      return res;
-    }
-
-    // Disk space
-    try {
-      const statfs = fs.statfsSync(resolved);
-      const bsize = statfs.bsize || 4096;
-      res.totalBytes = Number(statfs.blocks) * bsize;
-      res.freeBytes = Number(statfs.bavail) * bsize;
-    } catch {}
-
-    res.ok = true;
-    return res;
-  } catch (err: any) {
-    res.error = err?.message || String(err);
-    return res;
+    const stats = await runStorageIO("test", { path: check.resolved, autoCreate });
+    return { ...result, ...stats, ok: true, exists: true, writable: true, created: Boolean(stats.created) };
+  } catch (error) {
+    return { ...result, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -426,13 +203,8 @@ export async function fixPathPermissions(targetPath: string): Promise<{
     return { ok: false, message: check.error || "Ungültiger Pfad.", error: check.error };
   }
   const resolved = check.resolved;
-  if (!fs.existsSync(resolved)) {
-    try {
-      await fsp.mkdir(resolved, { recursive: true });
-    } catch (e: any) {
-      return { ok: false, message: "Ordner existiert nicht und konnte nicht erstellt werden.", error: e?.message };
-    }
-  }
+  try { await runStorageIO("mkdir", { path: resolved }); }
+  catch (error) { return { ok: false, message: "Speicherpfad ist nicht erreichbar.", error: error instanceof Error ? error.message : String(error) }; }
 
   // 1. Check if helper script is installed
   const helperPath = "/usr/local/bin/onvifscanner-storage-helper";
@@ -450,7 +222,7 @@ export async function fixPathPermissions(targetPath: string): Promise<{
 
   // 2. Direct chmod fallback
   try {
-    await fsp.chmod(resolved, 0o775);
+    await runStorageIO("chmod", { path: resolved });
     return { ok: true, message: "Berechtigungen wurden freigegeben (775)." };
   } catch (chmodErr: any) {
     return {
@@ -543,133 +315,18 @@ export async function mountNetworkShare(params: {
  * Executes retention policy (deletes clips older than maxDays, or oldest clips if free space < minFreeSpaceGb).
  */
 export async function runStorageRetention(targetId?: string) {
-  const results: Array<{ targetId: string; name: string; deletedFiles: number; freedBytes: number; error?: string }> = [];
-
-  const targets = await prisma.storageTarget.findMany({
-    where: targetId ? { id: targetId } : { enabled: true },
-  });
-
+  const targets = await prisma.storageTarget.findMany({ where: targetId ? { id: targetId } : { enabled: true } });
+  const results = [];
   for (const target of targets) {
-    const targetResult = {
-      targetId: target.id,
-      name: target.name,
-      deletedFiles: 0,
-      freedBytes: 0,
-      error: undefined as string | undefined,
-    };
-
     try {
-      if (!fs.existsSync(target.path)) {
-        targetResult.error = "Pfad nicht gefunden.";
-        results.push(targetResult);
-        continue;
-      }
-
-      // Collect all MP4 files with modification times
-      type ClipFile = { fullPath: string; mtimeMs: number; size: number };
-      const clips: ClipFile[] = [];
-
-      const walk = async (dir: string) => {
-        const entries = await fsp.readdir(dir, { withFileTypes: true });
-        for (const entry of entries) {
-          if (entry.name.startsWith(".")) continue;
-          const fullPath = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            await walk(fullPath);
-          } else if (entry.isFile() && (entry.name.endsWith(".mp4") || entry.name.endsWith(".m4s"))) {
-            try {
-              const stat = await fsp.stat(fullPath);
-              clips.push({ fullPath, mtimeMs: stat.mtimeMs, size: stat.size });
-            } catch {}
-          }
-        }
-      };
-
-      await walk(target.path);
-
-      // Sort oldest first
-      clips.sort((a, b) => a.mtimeMs - b.mtimeMs);
-
-      const now = Date.now();
-      const maxAgeMs = target.maxDays > 0 ? target.maxDays * 86_400_000 : Infinity;
-
-      // 1. Delete files older than maxDays
-      const remainingClips: ClipFile[] = [];
-      for (const clip of clips) {
-        if (now - clip.mtimeMs > maxAgeMs) {
-          try {
-            await fsp.unlink(clip.fullPath);
-            targetResult.deletedFiles++;
-            targetResult.freedBytes += clip.size;
-          } catch {}
-        } else {
-          remainingClips.push(clip);
-        }
-      }
-
-      // 2. Check if free space is below minFreeSpaceGb
-      if (target.minFreeSpaceGb > 0) {
-        try {
-          const statfs = fs.statfsSync(target.path);
-          const bsize = statfs.bsize || 4096;
-          let currentFreeBytes = Number(statfs.bavail) * bsize;
-          const minFreeBytes = target.minFreeSpaceGb * 1024 * 1024 * 1024;
-
-          // Delete oldest files until min free space is met
-          for (const clip of remainingClips) {
-            if (currentFreeBytes >= minFreeBytes) break;
-            try {
-              await fsp.unlink(clip.fullPath);
-              targetResult.deletedFiles++;
-              targetResult.freedBytes += clip.size;
-              currentFreeBytes += clip.size;
-            } catch {}
-          }
-        } catch (statErr) {
-          console.warn("Could not check free space for target", target.id, statErr);
-        }
-      }
-
-      // Clean empty subdirectories recursively
-      const cleanEmptyDirs = async (dir: string) => {
-        try {
-          const entries = await fsp.readdir(dir, { withFileTypes: true });
-          for (const entry of entries) {
-            if (entry.isDirectory()) {
-              const subPath = path.join(dir, entry.name);
-              await cleanEmptyDirs(subPath);
-            }
-          }
-          if (dir !== target.path) {
-            const remaining = await fsp.readdir(dir);
-            if (remaining.length === 0) {
-              await fsp.rmdir(dir);
-            }
-          }
-        } catch {}
-      };
-      await cleanEmptyDirs(target.path);
-    } catch (err: any) {
-      targetResult.error = err?.message || String(err);
+      const result = await runStorageIO("retention", { path: target.path, maxDays: target.maxDays, minFreeSpaceGb: target.minFreeSpaceGb });
+      if (result.deletedPaths.length) await prisma.motionRecording.updateMany({ where: { filePath: { in: result.deletedPaths } }, data: { status: "deleted", filePath: null } });
+      results.push({ targetId: target.id, name: target.name, deletedFiles: result.deletedFiles, freedBytes: result.freedBytes });
+    } catch (error) {
+      results.push({ targetId: target.id, name: target.name, deletedFiles: 0, freedBytes: 0, error: error instanceof Error ? error.message : String(error) });
     }
-
-    results.push(targetResult);
   }
-
-  // Persist status to data/retention_status.json
-  try {
-    const statusFilePath = path.join(process.cwd(), "data", "retention_status.json");
-    const statusData = {
-      lastRun: new Date().toISOString(),
-      totalDeletedFiles: results.reduce((acc, r) => acc + r.deletedFiles, 0),
-      totalFreedBytes: results.reduce((acc, r) => acc + r.freedBytes, 0),
-      results,
-    };
-    await fsp.writeFile(statusFilePath, JSON.stringify(statusData, null, 2), "utf8");
-  } catch (writeErr) {
-    console.warn("Could not save retention_status.json:", writeErr);
-  }
-
+  await fsp.writeFile(path.join(process.cwd(), "data", "retention_status.json"), JSON.stringify({ lastRun: new Date().toISOString(), totalDeletedFiles: results.reduce((sum, item) => sum + item.deletedFiles, 0), totalFreedBytes: results.reduce((sum, item) => sum + item.freedBytes, 0), results }), "utf8").catch(() => undefined);
   return results;
 }
 

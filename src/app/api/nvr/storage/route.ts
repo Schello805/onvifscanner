@@ -11,7 +11,7 @@ import path from "path";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     await ensureDefaultStorageTarget();
 
@@ -45,7 +45,7 @@ export async function GET() {
 
     const targetsWithStats = await Promise.all(
       targets.map(async (t) => {
-        const stats = await getStorageStats(t.path);
+        const stats = await getStorageStats(t.path, Boolean(request && new URL(request.url).searchParams.get("summary") === "1"));
         const assignedCameras = t.cameras.map((c) => ({
           id: c.id,
           name: c.name,

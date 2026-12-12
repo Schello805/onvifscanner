@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import fs from "fs";
 import path from "path";
 import { Readable } from "stream";
 import { compatiblePlaybackVideo } from "@/lib/playbackVideo";
+import { runStorageIO, openStorageReadStream } from "@/lib/nvr/storageIO";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -70,16 +70,14 @@ export async function GET(req: Request) {
       return new Response("Access denied", { status: 403 });
     }
 
-    if (!fs.existsSync(resolved)) {
-      return new Response("File not found", { status: 404 });
-    }
+    await runStorageIO("stat", { path: resolved });
 
     if (liveTranscode && !download) {
       resolved = await compatiblePlaybackVideo(resolved);
     }
 
     // 2. Direct native streaming (default): 0 ms latency, 0% CPU, instant YouTube-style seeking
-    const stat = fs.statSync(resolved);
+    const stat = await runStorageIO("stat", { path: resolved });
     const fileSize = stat.size;
     const filename = path.basename(resolved);
     const rangeHeader = req.headers.get("range");
@@ -109,7 +107,7 @@ export async function GET(req: Request) {
       }
 
       const chunkSize = end - start + 1;
-      const nodeStream = fs.createReadStream(resolved, { start, end, highWaterMark: 512 * 1024 });
+      const nodeStream = await openStorageReadStream(resolved, { start, end, signal: req.signal });
       nodeStream.on("error", () => {});
       req.signal.addEventListener("abort", () => {
         try { nodeStream.destroy(); } catch {}
@@ -129,7 +127,7 @@ export async function GET(req: Request) {
     }
 
     // Full file streaming
-    const nodeStream = fs.createReadStream(resolved);
+    const nodeStream = await openStorageReadStream(resolved, { signal: req.signal });
     req.signal.addEventListener("abort", () => {
       try { nodeStream.destroy(); } catch {}
     });
@@ -152,6 +150,6 @@ export async function GET(req: Request) {
     });
   } catch (error: any) {
     console.error("GET /api/nvr/recordings/stream error:", error);
-    return new Response(error?.message || "Stream error", { status: 500 });
+    return new Response(error?.message || "Stream error", { status: error?.code === "ENOENT" ? 404 : String(error?.code || "").startsWith("STORAGE_") ? 503 : 500 });
   }
 }

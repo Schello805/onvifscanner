@@ -1,0 +1,184 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+
+const inside = (root, filename) => filename === root || filename.startsWith(`${root}${path.sep}`);
+const unescapeMount = value => value.replace(/\\([0-7]{3})/g, (_, digits) => String.fromCharCode(parseInt(digits, 8)));
+
+function verifyMount(target, expectedMount, mounts) {
+  const mount = mounts.filter(root => inside(root === '/' ? '' : root, target)).sort((first, second) => second.length - first.length)[0] || '/';
+  const external = /^\/(?:mnt|media|run\/media)\//.test(target);
+  if ((expectedMount && !mounts.includes(expectedMount)) || (external && mount === '/')) {
+    throw Object.assign(new Error('Aufnahmelaufwerk ist nicht eingehängt. Aufnahme pausiert; Livebilder bleiben verfügbar.'), { code: 'STORAGE_UNMOUNTED' });
+  }
+  return mount;
+}
+
+function volumeFor(target, expectedMount) {
+  let existing = target;
+  const missing = [];
+  while (true) {
+    try { target = path.join(fs.realpathSync(existing), ...missing); break; }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      const parent = path.dirname(existing);
+      if (parent === existing) throw error;
+      missing.unshift(path.basename(existing));
+      existing = parent;
+    }
+  }
+  if (process.platform === 'darwin' && target.startsWith('/Volumes/') && fs.statSync(existing).dev === fs.statSync('/').dev) {
+    throw Object.assign(new Error('Aufnahmelaufwerk ist nicht eingehängt.'), { code: 'STORAGE_UNMOUNTED' });
+  }
+  if (process.platform !== 'linux') return null;
+  const mounts = fs.readFileSync('/proc/self/mountinfo', 'utf8').trim().split('\n').map(line => unescapeMount(line.split(' ')[4] || ''));
+  return verifyMount(target, expectedMount, mounts);
+}
+
+function probe(target, write = false, expectedMount) {
+  const mount = volumeFor(target, expectedMount);
+  if (!fs.statSync(target).isDirectory()) throw new Error('Speicherpfad ist kein Verzeichnis.');
+  fs.accessSync(target, write ? fs.constants.W_OK : fs.constants.R_OK);
+  if (write) {
+    const temporary = path.join(target, `.onvif_probe_${randomUUID()}`);
+    try { fs.writeFileSync(temporary, 'probe', { flag: 'wx' }); }
+    finally { try { fs.unlinkSync(temporary); } catch {} }
+  }
+  const stat = fs.statfsSync(target);
+  const bsize = Number(stat.bsize) || 4096;
+  return { mount, totalBytes: Number(stat.blocks) * bsize, freeBytes: Number(stat.bavail) * bsize };
+}
+
+function inventory(target, options = {}) {
+  const files = [];
+  const walk = (directory, depth) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || /\.(?:partial|tmp)\./i.test(entry.name)) continue;
+      const fullPath = path.join(directory, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        if (depth === 0 && options.cameraId && entry.name !== options.cameraId) continue;
+        if (depth < (options.recursive ? 16 : 1)) walk(fullPath, depth + 1);
+      } else if (entry.isFile() && /\.(?:mp4|m4s|ts)$/i.test(entry.name)) {
+        if (depth === 0 && !options.recursive) continue;
+        const date = entry.name.match(/^(\d{4}-\d{2}-\d{2})_/);
+        if (options.date && date && Math.abs(Date.parse(date[1]) - Date.parse(options.date)) > 86400000) continue;
+        let stat;
+        try { stat = fs.statSync(fullPath); }
+        catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+        files.push({ fullPath, name: entry.name, cameraId: path.relative(target, fullPath).split(path.sep)[0], size: stat.size, mtimeMs: stat.mtimeMs });
+        if (files.length > 100_000) throw new Error('Zu viele Aufnahmen für einen einzelnen Speicherdurchlauf.');
+      }
+    }
+  };
+  walk(target, 0);
+  return files;
+}
+
+function execute(operation, args) {
+  const target = args.path ? path.resolve(args.path) : '';
+  if (operation === 'mkdir') {
+    volumeFor(target, args.expectedMount);
+    fs.mkdirSync(target, { recursive: true });
+    return {};
+  }
+  if (operation === 'stat') {
+    volumeFor(target, args.expectedMount);
+    const stat = fs.statSync(target);
+    return { size: stat.size, mtimeMs: stat.mtimeMs, isFile: stat.isFile() };
+  }
+  if (operation === 'statMany') {
+    return args.paths.map(filename => {
+      try { return { path: filename, ...execute('stat', { path: filename }) }; }
+      catch { return { path: filename, isFile: false }; }
+    });
+  }
+  if (operation === 'unlink') { volumeFor(target, args.expectedMount); fs.unlinkSync(target); return {}; }
+  if (operation === 'rename') { volumeFor(target, args.expectedMount); fs.renameSync(args.source, target); return {}; }
+  if (operation === 'unlinkMany') {
+    const deleted = [];
+    for (const filename of args.paths) {
+      try { volumeFor(filename); fs.unlinkSync(filename); deleted.push(filename); } catch {}
+    }
+    return deleted;
+  }
+  if (operation === 'chmod') { volumeFor(target, args.expectedMount); fs.chmodSync(target, 0o775); return {}; }
+  if (operation === 'discover') {
+    const volumes = [];
+    for (const root of process.platform === 'darwin' ? ['/Volumes'] : ['/mnt', '/media', '/run/media']) {
+      try {
+        for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+          if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+          const filename = path.join(root, entry.name);
+          try { volumes.push({ name: entry.name, path: filename, suggestedPath: path.join(filename, 'onvif-recordings'), ...probe(filename) }); } catch {}
+        }
+      } catch {}
+    }
+    const stat = fs.statfsSync(process.cwd());
+    volumes.unshift({ name: 'Interner Speicher (App-Verzeichnis)', path: path.resolve('data/recordings'), suggestedPath: path.resolve('data/recordings'), totalBytes: Number(stat.blocks) * Number(stat.bsize), freeBytes: Number(stat.bavail) * Number(stat.bsize) });
+    return volumes;
+  }
+  let created = false;
+  if (operation === 'test' && args.autoCreate) {
+    volumeFor(target, args.expectedMount);
+    created = !fs.existsSync(target);
+    fs.mkdirSync(target, { recursive: true });
+  }
+  const disk = probe(target, operation === 'test' || operation === 'probe' || operation === 'stats' || operation === 'retention', args.expectedMount);
+  if (operation === 'probe' || operation === 'test') return { ...disk, created };
+  if (operation === 'inventory') return { ...disk, files: inventory(target, args) };
+  if (operation === 'stats') {
+    const files = inventory(target, { recursive: true });
+    const size = files.reduce((total, file) => total + file.size, 0);
+    const oldest = files.reduce((time, file) => Math.min(time, file.mtimeMs), Infinity);
+    const newest = files.reduce((time, file) => Math.max(time, file.mtimeMs), 0);
+    const span = files.length ? Math.max(0.25, (newest - oldest) / 86400000) : 0;
+    const daily = span ? Math.round(size / span) : 0;
+    return { ...disk, recordingsCount: files.length, recordingsSizeBytes: size, estimatedDailyBytes: daily, estimatedDaysRemaining: daily && disk.freeBytes ? Math.max(1, Math.floor(disk.freeBytes / daily)) : null };
+  }
+  if (operation === 'retention') {
+    const files = inventory(target, { recursive: true }).sort((first, second) => first.mtimeMs - second.mtimeMs);
+    const deletedPaths = [];
+    let freedBytes = 0;
+    let free = disk.freeBytes;
+    const now = Date.now();
+    for (const file of files) {
+      const expired = args.maxDays > 0 && now - file.mtimeMs > args.maxDays * 86400000;
+      const emergency = args.minFreeSpaceGb > 0 && free < args.minFreeSpaceGb * 1024 ** 3 && now - file.mtimeMs > 48 * 3600000;
+      if (!expired && !emergency) continue;
+      try { fs.unlinkSync(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size; free += file.size; } catch {}
+    }
+    const clean = (directory, depth = 0) => {
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        if (entry.isDirectory() && !entry.isSymbolicLink()) clean(path.join(directory, entry.name), depth + 1);
+      }
+      if (depth > 1 && fs.readdirSync(directory).length === 0) fs.rmdirSync(directory);
+    };
+    try { clean(target); } catch {}
+    return { deletedPaths, deletedFiles: deletedPaths.length, freedBytes };
+  }
+  throw new Error(`Unbekannter Speicherauftrag: ${operation}`);
+}
+
+if (require.main === module) {
+  process.once('message', ({ operation, args }) => {
+    try {
+      if (operation === 'stream') {
+        volumeFor(path.resolve(args.path), args.expectedMount);
+        const input = fs.createReadStream(args.path, { start: args.start, end: args.end, highWaterMark: 128 * 1024 });
+        input.once('open', () => process.send({ ok: true }));
+        input.once('error', error => process.send({ ok: false, error: error.message, code: error.code }, () => process.disconnect()));
+        process.stdout.once('finish', () => process.disconnect());
+        input.once('end', () => process.stdout.end());
+        input.pipe(process.stdout, { end: false });
+        return;
+      }
+      const result = execute(operation, args);
+      process.send({ ok: true, result }, () => process.disconnect());
+    } catch (error) {
+      process.send({ ok: false, error: error.message, code: error.code }, () => process.disconnect());
+    }
+  });
+  process.on('disconnect', () => process.exit());
+}
+
+module.exports = { execute, volumeFor, verifyMount };

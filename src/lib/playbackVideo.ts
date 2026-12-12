@@ -2,12 +2,13 @@ import { createHash } from "crypto";
 import { spawn } from "child_process";
 import { promises as fs } from "fs";
 import path from "path";
+import { runStorageIO } from "@/lib/nvr/storageIO";
 
 const conversions = new Map<string, Promise<string>>();
 let conversionQueue: Promise<unknown> = Promise.resolve();
 
 export async function compatiblePlaybackVideo(source: string): Promise<string> {
-  const stat = await fs.stat(source);
+  const stat = await runStorageIO("stat", { path: source });
   const directory = path.resolve(process.env.PLAYBACK_CACHE_DIR || path.join(process.cwd(), "data", "playback-cache"));
   const key = createHash("sha256").update(`${source}:${stat.size}:${stat.mtimeMs}`).digest("hex");
   const destination = path.join(directory, `${key}.mp4`);

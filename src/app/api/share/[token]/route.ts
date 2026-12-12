@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import fs from "fs";
+import { Readable } from "stream";
+import { runStorageIO, openStorageReadStream } from "@/lib/nvr/storageIO";
 import { getValidShareLink } from "@/lib/shareLinks";
 
 export const runtime = "nodejs";
@@ -21,7 +22,7 @@ export async function GET(
     }
 
     const filePath = link.filePath;
-    const stat = fs.statSync(filePath);
+    const stat = await runStorageIO("stat", { path: filePath });
     const fileSize = stat.size;
     const range = req.headers.get("range");
 
@@ -30,9 +31,9 @@ export async function GET(
       const start = parseInt(parts[0], 10);
       const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
       const chunksize = end - start + 1;
-      const fileStream = fs.createReadStream(filePath, { start, end });
+      const fileStream = await openStorageReadStream(filePath, { start, end, signal: req.signal });
 
-      return new Response(fileStream as any, {
+      return new Response(Readable.toWeb(fileStream) as ReadableStream<Uint8Array>, {
         status: 206,
         headers: {
           "Content-Range": `bytes ${start}-${end}/${fileSize}`,
@@ -44,8 +45,8 @@ export async function GET(
       });
     }
 
-    const fileStream = fs.createReadStream(filePath);
-    return new Response(fileStream as any, {
+    const fileStream = await openStorageReadStream(filePath, { signal: req.signal });
+    return new Response(Readable.toWeb(fileStream) as ReadableStream<Uint8Array>, {
       status: 200,
       headers: {
         "Content-Length": String(fileSize),

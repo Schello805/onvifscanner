@@ -1,9 +1,8 @@
+import { runStorageIO, type StorageFile } from "@/lib/nvr/storageIO";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { effectiveRecordingMode } from "@/lib/recordingPolicy";
 import { recordingFileTime } from "@/lib/recordingTime";
-import fs from "fs";
-import fsp from "fs/promises";
 import path from "path";
 
 export const runtime = "nodejs";
@@ -97,33 +96,15 @@ export async function GET(req: Request) {
       );
       const list: Array<{ fullPath: string; startMs: number; filename: string }> = [];
       for (const baseDir of dirsToCheck) {
-        const camDir = path.join(baseDir, cameraId);
         try {
-          if (!fs.existsSync(camDir)) continue;
-          const files = await fsp.readdir(camDir);
-          for (const f of files) {
-            if (f.startsWith(".") || /\.(?:partial|tmp)\./i.test(f)) continue;
-            if (!/\.(?:mp4|m4s|ts)$/i.test(f)) continue;
-            const m = f.match(/^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})/);
-            if (!m) continue;
-            if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-              const diffDays = Math.abs(
-                (Date.parse(`${m[1]}T00:00:00Z`) - Date.parse(`${dateStr}T00:00:00Z`)) / 86400000
-              );
-              if (diffDays > 1) continue;
-            }
-            const fullPath = path.join(camDir, f);
-            try {
-              const stat = await fsp.stat(fullPath);
-              if (!stat.isFile()) continue;
-              const { startMs } = recordingFileTime(f, stat.mtimeMs);
-              if (Number.isFinite(startMs)) {
-                list.push({ fullPath, startMs, filename: f });
-              }
-            } catch {}
+          const files = (await runStorageIO<{ files: StorageFile[] }>("inventory", { path: baseDir, cameraId, date: dateStr })).files;
+          for (const file of files) {
+            const { startMs } = recordingFileTime(file.name, file.mtimeMs);
+            if (Number.isFinite(startMs)) list.push({ fullPath: file.fullPath, startMs, filename: file.name });
           }
         } catch {}
       }
+
       list.sort((a, b) => a.startMs - b.startMs);
       cameraClipsCache.set(cameraId, list);
       return list;

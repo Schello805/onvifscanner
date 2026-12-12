@@ -211,7 +211,15 @@ class MotionRecorder {
       ? camera.storageTarget.path
       : (defaultStoragePath || path.join(process.cwd(), 'data', 'recordings'));
     const finalDir = path.join(storageRoot, camera.id);
-    await fsp.mkdir(finalDir, { recursive: true });
+    const { runStorageIO } = require('./storage-io');
+    try {
+      if (storageRoot === path.join(process.cwd(), 'data', 'recordings')) await runStorageIO('mkdir', { path: storageRoot });
+      await runStorageIO('probe', { path: storageRoot });
+      await runStorageIO('mkdir', { path: finalDir });
+    } catch (error) {
+      await this.prisma.motionRecording.update({ where: { id: recording.id }, data: { status: 'buffering', error: `Aufnahmespeicher nicht verfügbar: ${error.message}`.slice(0, 500) } });
+      return;
+    }
     const actualStart = new Date(segmentStartedAt(segments[0]) ?? recording.startedAt.getTime());
     const filename = `${formatLocalTimestamp(actualStart)}-${String(actualStart.getMilliseconds()).padStart(3, '0')}000_motion_${recording.id.slice(-8)}.mp4`;
     const output = path.join(finalDir, filename);
@@ -281,15 +289,15 @@ class MotionRecorder {
         }
       }
 
-      const stat = await fsp.stat(partial);
-      if (!stat.isFile() || stat.size === 0) throw new Error('FFmpeg hat keine gültige Ausgabedatei erzeugt.');
+      const stat = await runStorageIO('stat', { path: partial });
+      if (!stat.isFile || stat.size === 0) throw new Error('FFmpeg hat keine gültige Ausgabedatei erzeugt.');
       const verified = await execFileAsync('ffprobe', [
         '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name:format=duration', '-of', 'json', partial,
       ], { timeout: 15_000, maxBuffer: 256 * 1024 });
       const video = JSON.parse(verified.stdout);
       const duration = Number(video.format?.duration);
       if (!video.streams?.length || !Number.isFinite(duration) || duration <= 0) throw new Error('Die Ausgabedatei enthält keine abspielbare Videospur.');
-      await fsp.rename(partial, output);
+      await runStorageIO('rename', { source: partial, path: output });
       await this.prisma.motionRecording.update({
         where: { id: recording.id },
         data: { status: 'ready', filePath: output, segmentCount: segments.length, startedAt: actualStart, endedAt: new Date(actualStart.getTime() + duration * 1000), error: null },
@@ -298,7 +306,7 @@ class MotionRecorder {
       console.log(`[Motion Recorder] ${camera.name}: ${segments.length} Segment(e) zu ${filename} zusammengeführt (${videoCodec === 'h264' ? 'H.264 übernommen' : `${videoCodec || 'unbekannt'} → H.264`}).`);
       void uploadClipToOffsite(this.prisma, output, filename, camera.name);
     } catch (error) {
-      await fsp.unlink(partial).catch(() => undefined);
+      await runStorageIO('unlink', { path: partial }).catch(() => undefined);
       await this.prisma.motionRecording.update({
         where: { id: recording.id },
         data: { status: 'failed', segmentCount: segments.length, error: String(error?.message || error).slice(0, 500) },

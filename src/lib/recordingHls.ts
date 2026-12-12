@@ -3,6 +3,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import { promises as fs } from "fs";
 import path from "path";
+import { runStorageIO } from "@/lib/nvr/storageIO";
 
 const run = promisify(execFile);
 export const SEGMENT_SECONDS = 6;
@@ -82,7 +83,7 @@ async function limited<T>(job: () => Promise<T>): Promise<T> {
 }
 
 async function sourceKey(source: string, compatibility = false) {
-  const stat = await fs.stat(source);
+  const stat = await runStorageIO("stat", { path: source });
   return createHash("sha256").update(`hls-v2:${source}:${stat.size}:${stat.mtimeMs}${compatibility ? ":compatible" : ""}`).digest("hex");
 }
 
