@@ -14,7 +14,8 @@ type VersionInfo = {
   checkedAt?: string;
 };
 
-const VERSION_CACHE_KEY = "onvifscanner.version-status.v2";
+const VERSION_CACHE_KEY = "onvifscanner.version-status.v3";
+const VERSION_CACHE_TTL_MS = 60_000;
 const DEFAULT_REPO_URL = "https://github.com/Schello805/onvifscanner";
 const DEFAULT_UPDATE_CMD =
   "curl -fsSL https://raw.githubusercontent.com/Schello805/onvifscanner/main/scripts/debian-lxc/auto.sh | bash";
@@ -44,6 +45,7 @@ function compareVersionsClient(a: string, b: string): number {
 }
 
 async function fetchWithTimeout(url: string, parentSignal: AbortSignal, timeoutMs: number) {
+  if (parentSignal.aborted) throw new DOMException("Abgebrochen", "AbortError");
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   parentSignal.addEventListener("abort", onAbort, { once: true });
@@ -150,140 +152,97 @@ export function VersionStatus(props: { currentVersion: string }) {
   const containerRef = useRef<HTMLSpanElement>(null);
   const updateMonitorRef = useRef<AbortController | null>(null);
   const checkControllerRef = useRef<AbortController | null>(null);
+  const installedVersionRef = useRef(props.currentVersion);
+  const previousPropVersion = useRef(props.currentVersion);
+  const updatingRef = useRef(updating);
+  updatingRef.current = updating;
+  if (previousPropVersion.current !== props.currentVersion) {
+    previousPropVersion.current = props.currentVersion;
+    installedVersionRef.current = props.currentVersion;
+  }
 
-  const runVersionCheck = useCallback(
-    async (force = false) => {
-      checkControllerRef.current?.abort();
-      const controller = new AbortController();
-      checkControllerRef.current = controller;
-
-      setChecking(true);
-      if (!force) {
-        try {
-          const cached = window.localStorage.getItem(VERSION_CACHE_KEY);
-          if (cached) {
-            const parsed = JSON.parse(cached) as VersionInfo;
-            if (
-              parsed.currentVersion === props.currentVersion &&
-              parsed.latestVersion &&
-              !controller.signal.aborted
-            ) {
-              setInfo(parsed);
-            }
-          }
-        } catch {
-          // Der Netzwerk-Check funktioniert auch ohne lokalen Cache.
-        }
-      }
-
+  const runVersionCheck = useCallback(async (force = false) => {
+    checkControllerRef.current?.abort();
+    const controller = new AbortController();
+    checkControllerRef.current = controller;
+    setChecking(true);
+    let currentVersion = installedVersionRef.current;
+    let localConfirmed = false;
+    const apply = (value: VersionInfo) => {
+      if (controller.signal.aborted) return;
+      const normalized = { ...value, currentVersion, updateAvailable: Boolean(value.latestVersion && !value.error && compareVersionsClient(value.latestVersion, currentVersion) > 0) };
+      setInfo(normalized);
       try {
-        const forceParam = force ? "&force=1" : "";
-        const res = await fetchWithTimeout(
-          `/api/version?ts=${Date.now()}${forceParam}`,
-          controller.signal,
-          8000
-        );
-
-        let backendJson: VersionInfo | null = null;
-        if (res.ok) {
-          backendJson = (await res.json()) as VersionInfo;
+        if (normalized.latestVersion && !normalized.error) window.localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify(normalized));
+        else window.localStorage.removeItem(VERSION_CACHE_KEY);
+      } catch {}
+    };
+    try {
+      try {
+        const response = await fetchWithTimeout("/api/version?local=1&ts=" + Date.now(), controller.signal, 2500);
+        if (response.ok) {
+          const local = await response.json() as VersionInfo;
+          if (typeof local.currentVersion === "string" && local.currentVersion.trim()) {
+            currentVersion = local.currentVersion;
+            installedVersionRef.current = currentVersion;
+            localConfirmed = true;
+          }
         }
-
-        if (controller.signal.aborted) return;
-
-        if (backendJson && backendJson.latestVersion && !backendJson.error) {
-          setInfo(backendJson);
-          try {
-            window.localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify(backendJson));
-          } catch {
-            // Local Storage optional
-          }
-          return;
-        }
-
-        // Fallback: Server/LXC konnte GitHub nicht erreichen -> direkt vom Browser aus prüfen!
-        const activeCurrent = backendJson?.currentVersion || props.currentVersion;
-        const browserFallback = await fetchGitHubDirectFromBrowser(
-          activeCurrent,
-          controller.signal,
-          backendJson?.availableVersions
-        );
-
-        if (controller.signal.aborted) return;
-
-        if (browserFallback) {
-          setInfo(browserFallback);
-          try {
-            window.localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify(browserFallback));
-          } catch {
-            // Local Storage optional
-          }
-          return;
-        }
-
-        const errorReason =
-          backendJson?.error || (!res.ok ? `HTTP ${res.status}` : "GitHub nicht erreichbar");
-
-        setInfo((prev) => {
-          if (!force && prev?.latestVersion && prev.currentVersion === activeCurrent) {
-            return prev;
-          }
-          return {
-            currentVersion: activeCurrent,
-            availableVersions: backendJson?.availableVersions || prev?.availableVersions || [],
-            updateAvailable: false,
-            updateCommand: backendJson?.updateCommand || DEFAULT_UPDATE_CMD,
-            repoUrl: backendJson?.repoUrl || DEFAULT_REPO_URL,
-            error: errorReason,
-            checkedAt: new Date().toISOString(),
-          };
-        });
-      } catch {
-        if (controller.signal.aborted) return;
-
-        // Even if /api/version timed out or failed, try browser direct GitHub check
-        const browserFallback = await fetchGitHubDirectFromBrowser(
-          props.currentVersion,
-          controller.signal
-        );
-        if (controller.signal.aborted) return;
-
-        if (browserFallback) {
-          setInfo(browserFallback);
-          try {
-            window.localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify(browserFallback));
-          } catch {
-            // Local Storage optional
-          }
-          return;
-        }
-
-        setInfo((current) => {
-          if (!force && current?.latestVersion && current.currentVersion === props.currentVersion) {
-            return current;
-          }
-          return {
-            currentVersion: props.currentVersion,
-            availableVersions: current?.availableVersions || [],
-            updateAvailable: false,
-            updateCommand: DEFAULT_UPDATE_CMD,
-            repoUrl: DEFAULT_REPO_URL,
-            error: "GitHub & lokale Versionsprüfung nicht erreichbar",
-          };
-        });
-      } finally {
-        if (!controller.signal.aborted) setChecking(false);
+      } catch {}
+      if (controller.signal.aborted) return;
+      let cached: VersionInfo | null = null;
+      if (localConfirmed && !force) {
+        try {
+          const value = JSON.parse(window.localStorage.getItem(VERSION_CACHE_KEY) || "null") as VersionInfo | null;
+          const age = Date.now() - Date.parse(value?.checkedAt || "");
+          if (value?.currentVersion === currentVersion && typeof value.latestVersion === "string" && !value.error && age >= 0 && age < VERSION_CACHE_TTL_MS) cached = value;
+        } catch {}
       }
-    },
-    [props.currentVersion]
-  );
+      apply(cached || { currentVersion, updateAvailable: false, updateCommand: DEFAULT_UPDATE_CMD, repoUrl: DEFAULT_REPO_URL });
+      let backend: VersionInfo | null = null;
+      let failure = "GitHub nicht erreichbar";
+      try {
+        const response = await fetchWithTimeout("/api/version?ts=" + Date.now() + (force ? "&force=1" : ""), controller.signal, 8000);
+        if (response.ok) backend = await response.json() as VersionInfo;
+        else failure = "HTTP " + response.status;
+      } catch { failure = "Versionsprüfung nicht erreichbar"; }
+      if (controller.signal.aborted) return;
+      if (!localConfirmed && typeof backend?.currentVersion === "string" && backend.currentVersion.trim()) {
+        currentVersion = backend.currentVersion;
+        installedVersionRef.current = currentVersion;
+        localConfirmed = true;
+      }
+      if (localConfirmed && typeof backend?.latestVersion === "string" && backend.latestVersion.trim() && !backend.error) {
+        apply(backend);
+        return;
+      }
+      if (localConfirmed) {
+        const fallback = await fetchGitHubDirectFromBrowser(currentVersion, controller.signal, backend?.availableVersions);
+        if (controller.signal.aborted) return;
+        if (fallback) { apply(fallback); return; }
+      }
+      apply({ currentVersion, updateAvailable: false, availableVersions: backend?.availableVersions || [], updateCommand: DEFAULT_UPDATE_CMD, repoUrl: DEFAULT_REPO_URL, error: backend?.error || (localConfirmed ? failure : "Installierte Serverversion konnte nicht geprüft werden") });
+    } finally {
+      if (!controller.signal.aborted) setChecking(false);
+    }
+  }, []);
 
   useEffect(() => {
     void runVersionCheck(false);
+    const refresh = () => { if (!updatingRef.current && document.visibilityState === "visible") void runVersionCheck(false); };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       checkControllerRef.current?.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", refresh);
     };
-  }, [pathname, runVersionCheck]);
+  }, [pathname, props.currentVersion, runVersionCheck]);
 
   // Close popup when clicking outside
   useEffect(() => {
@@ -298,14 +257,14 @@ export function VersionStatus(props: { currentVersion: string }) {
 
   useEffect(() => () => updateMonitorRef.current?.abort(), []);
 
-  const updateAvailable = Boolean(info?.updateAvailable);
+  const updateAvailable = Boolean(info?.latestVersion && !info.error && compareVersionsClient(info.latestVersion, info.currentVersion) > 0);
   const checkFailed = Boolean(info?.error && !info.latestVersion);
   const latestVersion = info?.latestVersion;
   const updateCommand = info?.updateCommand || DEFAULT_UPDATE_CMD;
 
   // Rollback versions: filter out currently active version
   const availableRollbackVersions = (info?.availableVersions || []).filter((v) => {
-    const cleanCurrent = props.currentVersion.replace(/^v/i, "");
+    const cleanCurrent = (info?.currentVersion || installedVersionRef.current).replace(/^v/i, "");
     const cleanV = v.replace(/^v/i, "");
     return cleanCurrent !== cleanV;
   });
@@ -324,6 +283,7 @@ export function VersionStatus(props: { currentVersion: string }) {
   }
 
   async function waitForUpdatedServer(controller: AbortController, expectedVersion?: string) {
+    const initialVersion = installedVersionRef.current;
     const deadline = Date.now() + 10 * 60 * 1000;
     let serverWasOffline = false;
     let consecutiveSuccessfulChecks = 0;
@@ -347,9 +307,12 @@ export function VersionStatus(props: { currentVersion: string }) {
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const version = (await response.json()) as VersionInfo;
-        const versionChanged = version.currentVersion !== props.currentVersion;
+        const versionChanged = version.currentVersion !== initialVersion;
 
-        if (versionChanged || (expectedVersion && version.currentVersion.includes(expectedVersion.replace(/^v/i, "")))) {
+        if (versionChanged || (expectedVersion && version.currentVersion.replace(/^v/i, "") === expectedVersion.replace(/^v/i, ""))) {
+          installedVersionRef.current = version.currentVersion;
+          checkControllerRef.current?.abort();
+          try { window.localStorage.removeItem(VERSION_CACHE_KEY); } catch {}
           setUpdatePercent(100);
           setUpdateMessage(`Version v${version.currentVersion} ist bereit! Lade neu…`);
           window.setTimeout(() => window.location.reload(), 350);
@@ -428,6 +391,9 @@ export function VersionStatus(props: { currentVersion: string }) {
   }
 
   async function executeUpdateOrRollback(targetVersion?: string) {
+    checkControllerRef.current?.abort();
+    setChecking(false);
+    try { window.localStorage.removeItem(VERSION_CACHE_KEY); } catch {}
     setUpdating(true);
     setRestarting(false);
     setUpdatePercent(6);
@@ -505,7 +471,7 @@ export function VersionStatus(props: { currentVersion: string }) {
           <span className="inline-flex items-center rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/20 transition">
             Update verfügbar
           </span>
-        ) : checking && !info ? (
+        ) : checking && !info?.latestVersion ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-400/20 bg-slate-400/10 px-2 py-0.5 text-[11px] font-semibold text-slate-300">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-slate-300" />
             prüft…

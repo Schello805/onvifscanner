@@ -283,6 +283,11 @@ ONVIFscanner nutzt offizielle Git-Tags und GitHub-Releases (`v0.16.0`, `v0.15.14
 
 ### 1-Klick Update & Rollback (Web-Oberfläche)
 Im Footer zeigt die Versionsanzeige (z. B. `Rev. v0.16.0`) den aktuellen Versionsstatus an:
+
+Die Prüfung läuft ohne Blockieren der Seite im Hintergrund: zuerst wird die tatsächlich laufende Serverversion lokal abgefragt, anschließend GitHub. Browser-Caches sind höchstens 60 Sekunden gültig und gelten nur für dieselbe bestätigte Serverversion; das Update-Flag wird immer neu aus den Versionsnummern berechnet. Geprüft wird beim Seitenwechsel, bei Rückkehr zum Tab sowie jede Minute im sichtbaren Tab. Ein bereits installiertes Update wird damit auch bei einer lange geöffneten Oberfläche erkannt. Scheitert die Prüfung, erscheint „Prüfung nicht möglich“ statt eines unbegrenzt beibehaltenen Update-Hinweises. Nach einem 1-Klick-Update wird der Cache gelöscht. Die Anzeige beschreibt die aktive Serverversion, nicht nur eine bereits per `git pull` heruntergeladene Version, die noch nicht gebaut oder gestartet wurde.
+
+`npm run test:version:browser` prüft alte Layout-Versionen und Browser-Caches, fehlerhafte gespeicherte Update-Flags, Netzwerkausfälle, verspätete Antworten sowie die Versionskontrolle während eines 1-Klick-Updates in Chromium.
+
 - **1-Klick Update:** Aktualisiert auf die neueste Version von GitHub.
 - **Rollback / Version wechseln:** Aus einem Dropdown kann direkt eine beliebige vorherige Release-Version (oder `main`) ausgewählt und per Klick aktiviert werden.
 - **Automatisches Datenbank-Backup:** Vor jedem Update oder Rollback wird die SQLite-Datenbank automatisch gesichert (`data/onvifscanner.db.backup-*`).
