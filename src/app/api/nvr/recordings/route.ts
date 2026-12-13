@@ -117,7 +117,14 @@ export async function GET(req: Request) {
       const targetDir = path.resolve(target.path);
       let inventory: StorageFile[];
       try {
-        inventory = (await runStorageIO<{ files: StorageFile[] }>("inventory", { path: targetDir, cameraId: filterCameraId, date: filterDate })).files;
+        inventory = (
+          await runStorageIO<{ files: StorageFile[] }>("inventory", {
+            path: targetDir,
+            cameraId: filterCameraId,
+            date: filterDate,
+            ...(calendarMonth ? { month: calendarMonth, calendarOnly: true } : {}),
+          })
+        ).files;
       } catch {
         unavailableStorageTargets.push(target.name);
         continue;

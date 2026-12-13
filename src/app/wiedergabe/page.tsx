@@ -34,6 +34,20 @@ export default function PlaybackPage() {
   } = pb;
 
   const lastCameraRef = useRef<string>("");
+  const videoCurrentTimeRef = useRef<number>(0);
+  videoCurrentTimeRef.current = videoCurrentTime || 0;
+
+  // Beim Öffnen ohne Kamera-Parameter automatisch erste Kamera mit Aufnahmen vorwählen
+  useEffect(() => {
+    if (loadingClips || selectedCameraId || cameras.length === 0) return;
+    const dayClips = selectedDate ? clips.filter((c) => c.dateStr === selectedDate) : clips;
+    const camWithClips = cameras.find((cam) => dayClips.some((c) => c.cameraId === cam.id));
+    const preferred = camWithClips || cameras.find((cam) => cam.recordEnabled) || cameras[0];
+    if (preferred) {
+      setSelectedCameraId(preferred.id);
+      setSelectedCameraIds([preferred.id]);
+    }
+  }, [loadingClips, selectedCameraId, cameras, clips, selectedDate, setSelectedCameraId, setSelectedCameraIds]);
 
   // Automatisch aktuellsten (oder zeitgleichen) Clip öffnen, wenn Kamera gewechselt wird
   useEffect(() => {
@@ -53,7 +67,7 @@ export default function PlaybackPage() {
 
     if (activeClip && activeClip.cameraId !== selectedCameraId) {
       const dateStr = selectedDate || activeClip.dateStr;
-      const targetSec = recordingDayPosition(activeClip, dateStr) + (videoCurrentTime || 0);
+      const targetSec = recordingDayPosition(activeClip, dateStr) + videoCurrentTimeRef.current;
       const matched = camClips.find((c) => {
         const start = recordingDayPosition(c, dateStr);
         const isBogus =
@@ -84,7 +98,6 @@ export default function PlaybackPage() {
     clips,
     cameras,
     activeClip,
-    videoCurrentTime,
     openClipWithOffset,
   ]);
 

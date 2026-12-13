@@ -128,8 +128,12 @@ function Slot({ source, active, mediaRef, startPosition, rate, playRequested, sc
         return;
       }
       hls = new Hls({
-        maxBufferLength: scrubbingRef.current ? 6 : 30 * Math.max(1, rateRef.current), maxMaxBufferLength: scrubbingRef.current ? 6 : 30 * Math.max(1, rateRef.current), maxBufferSize: 0,
-        backBufferLength: 30, startPosition: positionToRestore ?? initialPosition.current,
+        startFragPrefetch: true,
+        maxBufferLength: scrubbingRef.current ? 6 : 12 * Math.max(1, rateRef.current),
+        maxMaxBufferLength: scrubbingRef.current ? 6 : 24 * Math.max(1, rateRef.current),
+        maxBufferSize: 0,
+        backBufferLength: 30,
+        startPosition: positionToRestore ?? initialPosition.current,
         fragLoadingTimeOut: 60_000,
         manifestLoadPolicy: { default: { ...Hls.DefaultConfig.manifestLoadPolicy.default, maxTimeToFirstByteMs: 60_000, maxLoadTimeMs: 90_000 } },
       });
@@ -227,8 +231,8 @@ function Slot({ source, active, mediaRef, startPosition, rate, playRequested, sc
       else elementRef.current.pause();
     }
     if (controllerRef.current) {
-      controllerRef.current.config.maxBufferLength = scrubbing ? 6 : 30 * Math.max(1, rate);
-      controllerRef.current.config.maxMaxBufferLength = scrubbing ? 6 : 30 * Math.max(1, rate);
+      controllerRef.current.config.maxBufferLength = scrubbing ? 6 : 12 * Math.max(1, rate);
+      controllerRef.current.config.maxMaxBufferLength = scrubbing ? 6 : 24 * Math.max(1, rate);
     }
   }, [active, rate, playRequested, scrubbing]);
 

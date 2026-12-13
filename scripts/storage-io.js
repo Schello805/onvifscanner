@@ -48,9 +48,15 @@ function createStorageIO({ workerPath: taskWorkerPath = workerPath, timeoutMs = 
             if (mounts.size >= 256) mounts.delete(mounts.keys().next().value);
             mounts.set(filename, value.mount);
           }
-          if (operation === 'probe' || operation === 'stat') {
+          if (operation === 'unlink' || operation === 'unlinkMany' || operation === 'rename' || operation === 'retention') {
+            for (const cachedKey of probes.keys()) {
+              if (cachedKey.startsWith('["inventory",')) probes.delete(cachedKey);
+            }
+          }
+          if (operation === 'probe' || operation === 'stat' || operation === 'inventory') {
             if (probes.size >= 256) probes.delete(probes.keys().next().value);
-            probes.set(key, { until: Date.now() + (operation === 'probe' ? 3000 : 500), value });
+            const ttl = operation === 'probe' ? 3000 : operation === 'inventory' ? 1500 : 500;
+            probes.set(key, { until: Date.now() + ttl, value });
           }
           resolve(value);
         }
@@ -88,7 +94,7 @@ const storage = shared.storage;
 const streams = shared.streams;
 
 function openStorageReadStream(filename, { start, end, signal } = {}) {
-  if (streams.size >= 2) return Promise.reject(Object.assign(new Error('Zu viele gleichzeitige Datei-Downloads. Bitte erneut versuchen.'), { code: 'STORAGE_BUSY' }));
+  if (streams.size >= 8) return Promise.reject(Object.assign(new Error('Zu viele gleichzeitige Datei-Downloads. Bitte erneut versuchen.'), { code: 'STORAGE_BUSY' }));
   return new Promise((resolve, reject) => {
     const child = fork(workerPath, [], { stdio: ['ignore', 'pipe', 'ignore', 'ipc'], execArgv: ['--max-old-space-size=128'] });
     streams.add(child);

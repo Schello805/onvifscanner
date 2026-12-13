@@ -70,14 +70,14 @@ export async function GET(req: Request) {
       return new Response("Access denied", { status: 403 });
     }
 
-    await runStorageIO("stat", { path: resolved });
+    let stat = await runStorageIO("stat", { path: resolved });
 
     if (liveTranscode && !download) {
       resolved = await compatiblePlaybackVideo(resolved);
+      stat = await runStorageIO("stat", { path: resolved });
     }
 
     // 2. Direct native streaming (default): 0 ms latency, 0% CPU, instant YouTube-style seeking
-    const stat = await runStorageIO("stat", { path: resolved });
     const fileSize = stat.size;
     const filename = path.basename(resolved);
     const rangeHeader = req.headers.get("range");

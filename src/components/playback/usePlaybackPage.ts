@@ -208,16 +208,15 @@ export function usePlaybackPage() {
       if (effectiveCamFilter) params.set("cameraId", effectiveCamFilter);
       if (date) params.set("date", date);
 
-      const [resClips, resEvents] = await Promise.all([
-        fetch(`/api/nvr/recordings?${params.toString()}`, { cache: "no-store" }),
-        date
-          ? fetch(`/api/nvr/events?${params.toString()}`, { cache: "no-store" }).catch(() => null)
-          : Promise.resolve(null),
-      ]);
+      const eventsPromise = date
+        ? fetch(`/api/nvr/events?${params.toString()}`, { cache: "no-store" })
+            .then((res) => (res.ok ? res.json().catch(() => null) : null))
+            .catch(() => null)
+        : Promise.resolve(null);
 
+      const resClips = await fetch(`/api/nvr/recordings?${params.toString()}`, { cache: "no-store" });
       if (!resClips.ok) throw new Error(`Aufnahmen: HTTP ${resClips.status}`);
       const dataClips = await resClips.json();
-      const dataEvents = resEvents && resEvents.ok ? await resEvents.json().catch(() => null) : null;
       if (requestId !== clipsRequestIdRef.current) return;
       if (Array.isArray(dataClips.clips)) {
         const unavailableTargets = Array.isArray(dataClips.unavailableStorageTargets)
@@ -242,10 +241,16 @@ export function usePlaybackPage() {
         }
       }
 
-      if (requestId === clipsRequestIdRef.current) {
-        setMotionEvents(Array.isArray(dataEvents?.events) ? dataEvents.events : []);
-        setDailySummary(dataEvents?.summary || null);
-      }
+      // Unblock UI & video player startup immediately before motion events finish loading
+      setLoadingClips(false);
+      if (!silent) setRefreshing(false);
+
+      void eventsPromise.then((dataEvents) => {
+        if (requestId === clipsRequestIdRef.current) {
+          setMotionEvents(Array.isArray(dataEvents?.events) ? dataEvents.events : []);
+          setDailySummary(dataEvents?.summary || null);
+        }
+      });
     } catch {
       if (!silent && requestId === clipsRequestIdRef.current) {
         toast.error("Fehler beim Laden der Aufnahmen. Vorhandene Inhalte bleiben sichtbar.");
@@ -362,7 +367,10 @@ export function usePlaybackPage() {
   }, [fetchClips]);
 
   useEffect(() => {
-    void fetchCalendar(calendarMonth, selectedCameraId);
+    const timer = window.setTimeout(() => {
+      void fetchCalendar(calendarMonth, selectedCameraId);
+    }, 120);
+    return () => window.clearTimeout(timer);
   }, [calendarMonth, fetchCalendar, selectedCameraId]);
 
   const calendarCells = useMemo(() => {

@@ -82,9 +82,32 @@ export async function GET(req: Request) {
 
     const fallbackLocalPath = path.resolve(process.cwd(), "data", "recordings");
     const defaultStoragePath = defaultStorage?.path ? path.resolve(defaultStorage.path) : fallbackLocalPath;
+    const baseDirInventoryCache = new Map<string, Promise<Map<string, Array<{ fullPath: string; startMs: number; filename: string }>>>>();
+    const loadBaseDirByCamera = (baseDir: string) => {
+      let pending = baseDirInventoryCache.get(baseDir);
+      if (!pending) {
+        pending = (async () => {
+          const byCam = new Map<string, Array<{ fullPath: string; startMs: number; filename: string }>>();
+          try {
+            const files = (await runStorageIO<{ files: StorageFile[] }>("inventory", { path: baseDir, cameraId, date: dateStr })).files;
+            for (const file of files) {
+              const { startMs } = recordingFileTime(file.name, file.mtimeMs);
+              if (!Number.isFinite(startMs)) continue;
+              const arr = byCam.get(file.cameraId) || [];
+              arr.push({ fullPath: file.fullPath, startMs, filename: file.name });
+              byCam.set(file.cameraId, arr);
+            }
+          } catch {}
+          return byCam;
+        })();
+        baseDirInventoryCache.set(baseDir, pending);
+      }
+      return pending;
+    };
+
     const cameraClipsCache = new Map<string, Array<{ fullPath: string; startMs: number; filename: string }>>();
-    const getCameraClips = async (cameraId: string, camStoragePath?: string | null) => {
-      if (cameraClipsCache.has(cameraId)) return cameraClipsCache.get(cameraId)!;
+    const getCameraClips = async (camId: string, camStoragePath?: string | null) => {
+      if (cameraClipsCache.has(camId)) return cameraClipsCache.get(camId)!;
       const dirsToCheck = Array.from(
         new Set(
           [
@@ -94,19 +117,21 @@ export async function GET(req: Request) {
           ].filter((p): p is string => Boolean(p))
         )
       );
+      const seenPaths = new Set<string>();
       const list: Array<{ fullPath: string; startMs: number; filename: string }> = [];
       for (const baseDir of dirsToCheck) {
-        try {
-          const files = (await runStorageIO<{ files: StorageFile[] }>("inventory", { path: baseDir, cameraId, date: dateStr })).files;
-          for (const file of files) {
-            const { startMs } = recordingFileTime(file.name, file.mtimeMs);
-            if (Number.isFinite(startMs)) list.push({ fullPath: file.fullPath, startMs, filename: file.name });
+        const byCam = await loadBaseDirByCamera(baseDir);
+        const camFiles = byCam.get(camId) || [];
+        for (const item of camFiles) {
+          if (!seenPaths.has(item.fullPath)) {
+            seenPaths.add(item.fullPath);
+            list.push(item);
           }
-        } catch {}
+        }
       }
 
       list.sort((a, b) => a.startMs - b.startMs);
-      cameraClipsCache.set(cameraId, list);
+      cameraClipsCache.set(camId, list);
       return list;
     };
 

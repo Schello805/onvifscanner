@@ -51,26 +51,53 @@ function probe(target, write = false, expectedMount) {
 
 function inventory(target, options = {}) {
   const files = [];
-  const walk = (directory, depth) => {
+  let monthMinMs = -Infinity;
+  let monthMaxMs = Infinity;
+  if (options.month && /^\d{4}-\d{2}$/.test(options.month)) {
+    const [y, m] = options.month.split('-').map(Number);
+    monthMinMs = Date.UTC(y, m - 1, 1) - 86400000;
+    monthMaxMs = Date.UTC(y, m, 1) + 86400000;
+  }
+  const targetDateMs = options.date ? Date.parse(options.date) : NaN;
+  const walk = (directory, depth, currentCameraId) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       if (entry.name.startsWith('.') || /\.(?:partial|tmp)\./i.test(entry.name)) continue;
       const fullPath = path.join(directory, entry.name);
       if (entry.isDirectory() && !entry.isSymbolicLink()) {
         if (depth === 0 && options.cameraId && entry.name !== options.cameraId) continue;
-        if (depth < (options.recursive ? 16 : 1)) walk(fullPath, depth + 1);
+        if (depth < (options.recursive ? 16 : 1)) walk(fullPath, depth + 1, depth === 0 ? entry.name : currentCameraId);
       } else if (entry.isFile() && /\.(?:mp4|m4s|ts)$/i.test(entry.name)) {
         if (depth === 0 && !options.recursive) continue;
-        const date = entry.name.match(/^(\d{4}-\d{2}-\d{2})_/);
-        if (options.date && date && Math.abs(Date.parse(date[1]) - Date.parse(options.date)) > 86400000) continue;
+        const dateMatch = entry.name.match(/^(\d{4}-\d{2}-\d{2})(?:_(\d{2})-\d{2}-\d{2})?/);
+        if (dateMatch) {
+          const fileDayMs = Date.parse(dateMatch[1]);
+          if (Number.isFinite(targetDateMs) && Math.abs(fileDayMs - targetDateMs) > 86400000) continue;
+          if (fileDayMs < monthMinMs || fileDayMs > monthMaxMs) continue;
+          // Fast-path for monthly calendar overview: hours 02..21 never cross midnight between UTC and Europe/Berlin, skipping slow NAS statSync()
+          if (options.calendarOnly && dateMatch[2] !== undefined) {
+            const hour = Number(dateMatch[2]);
+            if (hour >= 2 && hour <= 21) {
+              files.push({
+                fullPath,
+                name: entry.name,
+                cameraId: currentCameraId || path.relative(target, fullPath).split(path.sep)[0],
+                size: 0,
+                mtimeMs: fileDayMs + hour * 3600000,
+              });
+              if (files.length > 100_000) throw new Error('Zu viele Aufnahmen für einen einzelnen Speicherdurchlauf.');
+              continue;
+            }
+          }
+        }
         let stat;
         try { stat = fs.statSync(fullPath); }
         catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-        files.push({ fullPath, name: entry.name, cameraId: path.relative(target, fullPath).split(path.sep)[0], size: stat.size, mtimeMs: stat.mtimeMs });
+        files.push({ fullPath, name: entry.name, cameraId: currentCameraId || path.relative(target, fullPath).split(path.sep)[0], size: stat.size, mtimeMs: stat.mtimeMs });
         if (files.length > 100_000) throw new Error('Zu viele Aufnahmen für einen einzelnen Speicherdurchlauf.');
       }
     }
   };
-  walk(target, 0);
+  walk(target, 0, '');
   return files;
 }
 
@@ -164,7 +191,7 @@ if (require.main === module) {
     try {
       if (operation === 'stream') {
         volumeFor(path.resolve(args.path), args.expectedMount);
-        const input = fs.createReadStream(args.path, { start: args.start, end: args.end, highWaterMark: 128 * 1024 });
+        const input = fs.createReadStream(args.path, { start: args.start, end: args.end, highWaterMark: 1024 * 1024 });
         input.once('open', () => process.send({ ok: true }));
         input.once('error', error => process.send({ ok: false, error: error.message, code: error.code }, () => process.disconnect()));
         process.stdout.once('finish', () => process.disconnect());
