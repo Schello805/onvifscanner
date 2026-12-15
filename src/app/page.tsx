@@ -501,6 +501,12 @@ export default function CameraWallPage() {
       window.clearTimeout(singleClickTimerRef.current);
       singleClickTimerRef.current = null;
     }
+    lastClickRef.current = { id: "", time: 0 };
+    mediaTransformRef.current = { scale: 1, x: 0, y: 0 };
+    if (mediaSurfaceRef.current) {
+      mediaSurfaceRef.current.style.transform = "translate3d(0px, 0px, 0) scale(1)";
+    }
+    setMediaTransform({ scale: 1, x: 0, y: 0 });
     if (typeof window !== "undefined") {
       window.history.pushState({ modal: "camera-fullscreen", id }, "");
     }
@@ -1617,13 +1623,7 @@ export default function CameraWallPage() {
                       return;
                     }
                     if (expandedCameraId === camera.id) {
-                      const last = lastClickRef.current;
-                      if (last.id === camera.id && now - last.time < 350) {
-                        toggleMediaZoom();
-                        lastClickRef.current = { id: "", time: 0 };
-                      } else {
-                        lastClickRef.current = { id: camera.id, time: now };
-                      }
+                      lastClickRef.current = { id: "", time: 0 };
                       return;
                     }
 
@@ -1656,9 +1656,7 @@ export default function CameraWallPage() {
                       singleClickTimerRef.current = null;
                     }
                     lastClickRef.current = { id: "", time: 0 };
-                    if (expandedCameraId === camera.id) {
-                      toggleMediaZoom();
-                    } else {
+                    if (expandedCameraId !== camera.id) {
                       setCameraMenuId(null);
                       openExpanded(camera.id);
                     }
