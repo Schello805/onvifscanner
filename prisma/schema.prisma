@@ -99,6 +99,7 @@ model Settings {
   ntfyTopic                   String?
   ntfyServer                  String?
   ntfyCameraStatusEnabled     Boolean  @default(false)
+  ntfyRecordingAlertsEnabled  Boolean  @default(false)
   telegramBotToken            String?
   telegramChatId              String?
   telegramEnabled             Boolean  @default(false)

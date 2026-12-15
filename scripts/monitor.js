@@ -6,6 +6,12 @@ const { sendCameraNotification } = require('./ntfy');
 const { ObjectDetector } = require('./object-detector');
 const { mediaSourceConfig } = require('./legacy-rtsp-source');
 const { runStorageIO } = require('./storage-io');
+const { sampleLoad, getLoadState } = require('./load-governor');
+const { recordMotionDecision } = require('./operational-state');
+const { createRecordingWatchdog } = require('./recording-watchdog');
+const recordingWatchdog = createRecordingWatchdog();
+const lastAnalysisAt = new Map();
+let analysisCursor = 0;
 const { readLicensePlates } = require('./license-plate-reader');
 const { findKnownEntity, touchKnownEntity } = require('./known-entities');
 const { matchKnownPersons } = require('./face-recognizer');
@@ -387,11 +393,21 @@ async function runMotionDetection() {
       orderBy: { sortOrder: 'asc' },
     });
 
-    await mapWithConcurrency(cameras, motionDetectionConcurrency, detectCameraMotion);
+    const load = await sampleLoad();
+    const now = Date.now();
+    const rotated = cameras.slice(analysisCursor).concat(cameras.slice(0, analysisCursor));
+    analysisCursor = cameras.length ? (analysisCursor + 1) % cameras.length : 0;
+    const due = rotated.filter(camera => now - (lastAnalysisAt.get(camera.id) || 0) >= motionDetectionIntervalMs * load.analysisFactor);
+    await mapWithConcurrency(due, load.optionalWork ? motionDetectionConcurrency : 1, async camera => {
+      if (now - (lastAnalysisAt.get(camera.id) || now) > 30000) motionFrames.delete(camera.id);
+      lastAnalysisAt.set(camera.id, now);
+      await detectCameraMotion(camera);
+    });
     const activeIds = new Set(cameras.map((camera) => camera.id));
     for (const cameraId of motionFrames.keys()) {
       if (!activeIds.has(cameraId)) motionFrames.delete(cameraId);
     }
+    for (const cameraId of lastAnalysisAt.keys()) if (!activeIds.has(cameraId)) lastAnalysisAt.delete(cameraId);
   } catch (error) {
     console.error('[Motion Detection] Zyklus fehlgeschlagen:', error);
   } finally {
@@ -454,11 +470,14 @@ async function getCachedGlobalSettings() {
 }
 
 async function detectCameraMotion(cam) {
+  const decision = (outcome, reason, detail, metrics = {}) => recordMotionDecision(cam, { outcome, reason, detail, ...metrics });
   if (cam.status && !cam.status.isOnline) {
+    decision('skipped', 'offline', 'Kamera ist offline; keine Bildanalyse.');
     motionFrames.delete(cam.id);
     return;
   }
   if (!motionMonitoringRequested(cam)) {
+    decision('skipped', 'policy', 'Analyse ist ausgeschaltet oder außerhalb des Aufnahme-/Benachrichtigungszeitfensters.');
     motionFrames.delete(cam.id);
     return;
   }
@@ -466,6 +485,7 @@ async function detectCameraMotion(cam) {
   // If native ONVIF motion events are healthy and active and no server-side validation is required,
   // we do not need to burn CPU running software pixel comparison.
   if (cam.motionEventSource === 'onvif' && cam.motionEventState === 'active' && shouldAcceptExternalMotion(cam)) {
+    decision('skipped', 'native_source', 'Kamera liefert native Ereignisse; kein zusätzlicher Pixelvergleich erforderlich.');
     motionFrames.delete(cam.id);
     return;
   }
@@ -473,6 +493,7 @@ async function detectCameraMotion(cam) {
   // Backoff check: if this camera repeatedly failed snapshot/ffmpeg extraction, pause requests to save CPU
   const backoffUntil = cameraSnapshotBackoffUntil.get(cam.id) || 0;
   if (Date.now() < backoffUntil) {
+    decision('skipped', 'backoff', 'Bildquelle wiederholt fehlgeschlagen; erneute Prüfung nach Abkühlzeit.');
     return;
   }
 
@@ -491,7 +512,7 @@ async function detectCameraMotion(cam) {
   try { snapshotUris = JSON.parse(cam.snapshotUris); } catch {}
   try { streamUris = JSON.parse(cam.streamUris); } catch {}
   const uris = prioritizeUrisForAnalysis(snapshotUris, streamUris);
-  if (!uris.length) return;
+  if (!uris.length) { decision('skipped', 'no_source', 'Keine Bild- oder Stream-URL konfiguriert.'); return; }
 
   try {
     const controller = new AbortController();
@@ -555,6 +576,7 @@ async function detectCameraMotion(cam) {
 
     // Reject sudden scene-wide lighting or camera auto-exposure changes
     if (Math.abs(globalBrightnessShift) >= 16) {
+      decision('rejected', 'lighting', 'Szenenweite Helligkeitsänderung statt lokaler Bewegung.', { brightnessShift: globalBrightnessShift });
       motionFrames.set(cam.id, {
         pixels,
         noiseArea: previous.noiseArea * 0.7 + 0.05,
@@ -587,6 +609,7 @@ async function detectCameraMotion(cam) {
       }
     }
     if (activePixelCount === 0) {
+      decision('rejected', 'masked', 'Alle Bildbereiche sind maskiert; keine aktive Analysefläche.', { maskedPercent: 100 });
       motionFrames.set(cam.id, {
         pixels,
         noiseArea: 0,
@@ -606,6 +629,7 @@ async function detectCameraMotion(cam) {
     );
     const requiredMean = Math.max(0.8, Math.max(motionMeanThreshold, previous.noiseMean * 2.5 + 0.5) * sensitivityFactor);
     const movementDetected = changedArea >= requiredArea && meanDifference >= requiredMean;
+    const metrics = { changedArea, requiredArea, meanDifference, requiredMean, sensitivity, maskedPercent: Math.round(100 * (1 - activePixelCount / (info.width * info.height))) };
 
     const checkedAt = new Date();
     const now = checkedAt.getTime();
@@ -614,6 +638,7 @@ async function detectCameraMotion(cam) {
     const existingSession = cameraMotionSessions.get(cam.id);
 
     if (!movementDetected) {
+      decision('rejected', 'below_threshold', changedArea < requiredArea ? 'Veränderte Fläche liegt unter der erforderlichen Schwelle.' : 'Durchschnittliche Bildänderung liegt unter der Schwelle.', metrics);
       if (existingSession && (now - existingSession.lastMotionSeenAt >= cooldownMs)) {
         // Quiet duration has elapsed; conclude and reset motion session
         cameraMotionSessions.delete(cam.id);
@@ -650,6 +675,7 @@ async function detectCameraMotion(cam) {
       || (changedArea >= configuredAreaThreshold * 2.5);
     const requiredConfirmations = isDistinctMotion ? 1 : Math.max(2, motionConfirmationFrames);
     if (confirmationCount < requiredConfirmations) {
+      decision('waiting', 'confirmation', 'Bewegungskandidat wartet auf weitere Bestätigung.', { ...metrics, confirmations: confirmationCount, requiredConfirmations });
       motionFrames.set(cam.id, {
         pixels,
         noiseArea: previous.noiseArea,
@@ -676,6 +702,7 @@ async function detectCameraMotion(cam) {
       const isWithinCooldown = (now - existingSession.lastMotionSeenAt) < cooldownMs;
       const isWithinMaxSession = (now - existingSession.lastNotifiedAt) < maxSessionDurationMs;
       if (isWithinCooldown && isWithinMaxSession) {
+        decision('rejected', 'cooldown', 'Fortsetzung eines bereits gemeldeten Ereignisses; keine zusätzliche Benachrichtigung.', metrics);
         // Continuous motion within cooldown: extend lastMotionSeenAt, do not spam notifications
         existingSession.lastMotionSeenAt = now;
         motionFrames.set(cam.id, {
@@ -699,6 +726,7 @@ async function detectCameraMotion(cam) {
       select: { id: true, timestamp: true },
     });
     if (recentEvent) {
+      decision('rejected', 'cooldown', 'Ein Ereignis im gleichen Cooldown wurde bereits gespeichert.', metrics);
       cameraMotionSessions.set(cam.id, {
         lastNotifiedAt: recentEvent.timestamp ? recentEvent.timestamp.getTime() : now,
         lastMotionSeenAt: now,
@@ -719,7 +747,7 @@ async function detectCameraMotion(cam) {
       ? 'Bewegung erkannt (mit Maske)'
       : 'Bewegung erkannt';
     let eventImage = null;
-    if (cam.notificationsEnabled) {
+    if (getLoadState().optionalWork) {
       try {
         eventImage = await fetchMotionEventImage(cam, uris, { highRes: false });
       } catch {
@@ -736,12 +764,12 @@ async function detectCameraMotion(cam) {
 
     const motionBbox = extractMotionBoundingBox(changedPixelMap, info.width, info.height);
     let finalNotificationImage = eventImage;
-    if (eventImage && motionBbox) {
+    if (eventImage && (motionBbox || ignoreRegions.length)) {
       try {
         finalNotificationImage = await annotateDetectedObjects(
           eventImage,
-          [{ className: 'Bewegung', score: null, bbox: motionBbox }],
-          { sourceWidth: info.width, sourceHeight: info.height }
+          motionBbox ? [{ className: 'Bewegung', score: null, bbox: motionBbox }] : [],
+          { sourceWidth: info.width, sourceHeight: info.height, ignoreRegions }
         );
       } catch (err) {
         console.warn(`[Image Annotator] ${cam.name}: ${err?.message || err}`);
@@ -768,12 +796,13 @@ async function detectCameraMotion(cam) {
         licensePlates: null,
       },
     });
+    decision('accepted', 'confirmed', 'Schwellen und Bestätigungsregel erfüllt; Ereignis gespeichert.', { ...metrics, confirmations: confirmationCount, requiredConfirmations, imageUrl: snapshotUrl || undefined, bbox: motionBbox, maskCount: ignoreRegions.length });
     if (cam.notificationsEnabled) {
       await sendCameraNotification(
         prisma,
         cam,
         eventMessage,
-        finalNotificationImage ? { imageBuffer: finalNotificationImage, contentType: 'image/jpeg' } : {},
+        finalNotificationImage ? { imageBuffer: finalNotificationImage, contentType: 'image/jpeg' } : { includeImage: false },
       );
     }
     console.log(`[Motion Detection] ${cam.name}: ${eventMessage} (Fläche ${(changedArea * 100).toFixed(1)}% / Min ${(requiredArea * 100).toFixed(1)}%, Differenz ${meanDifference.toFixed(1)}).`);
@@ -791,6 +820,7 @@ async function detectCameraMotion(cam) {
     cameraMotionConsecutiveErrors.delete(cam.id);
     cameraSnapshotBackoffUntil.delete(cam.id);
   } catch (error) {
+    decision('skipped', 'analysis_error', String(error?.message || error).slice(0, 240));
     const errorCount = (cameraMotionConsecutiveErrors.get(cam.id) || 0) + 1;
     cameraMotionConsecutiveErrors.set(cam.id, errorCount);
     // Exponential backoff to avoid hammering the camera / spawning ffmpeg on every cycle (10s, 20s, 40s, 60s)
@@ -979,7 +1009,7 @@ async function syncMediaMtxPaths(cameras) {
         desiredPaths[cam.id] = {
           ...mediaSourceConfig({ camera: cam, uri: originalUri, source: uri, alwaysOn: recordingRequested }),
           record: recordingActive,
-          runOnRecordSegmentComplete: '',
+          runOnRecordSegmentComplete: recordingActive ? RECORDING_COMPLETE_COMMAND : '',
           ...(recordingActive ? {
             recordPath,
             recordFormat: "fmp4",
@@ -1093,6 +1123,17 @@ function startMonitor() {
   
   console.log(`🚀 Starting background liveness monitor (${monitorIntervalMs}ms interval)...`);
   onvifEvents.start();
+  const checkRecordingHealth = async () => {
+    try {
+      const cameras = await prisma.camera.findMany({ include: { storageTarget: true } });
+      const target = await prisma.storageTarget.findFirst({ where: { isDefault: true, enabled: true } });
+      await recordingWatchdog.check(cameras, target?.path || require('node:path').join(process.cwd(), 'data', 'recordings'), prisma);
+    } catch (error) { console.warn('[Recording health]', error.message); }
+  };
+  void sampleLoad();
+  monitorTimers.push(setInterval(() => void sampleLoad().catch(() => undefined), 5000));
+  monitorTimers.push(setInterval(() => void checkRecordingHealth(), 15000));
+  monitorTimers.push(setTimeout(() => void checkRecordingHealth(), 10000));
 
   // Run immediately, then every 60 seconds
   void runMonitorCycle();

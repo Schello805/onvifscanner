@@ -101,6 +101,13 @@ function inventory(target, options = {}) {
   return files;
 }
 
+function unlinkFile(filename) {
+  fs.unlinkSync(filename);
+  if (/\.mp4$/i.test(filename)) {
+    try { fs.unlinkSync(filename + '.complete'); } catch {}
+  }
+}
+
 function execute(operation, args) {
   const target = args.path ? path.resolve(args.path) : '';
   if (operation === 'mkdir') {
@@ -119,12 +126,12 @@ function execute(operation, args) {
       catch { return { path: filename, isFile: false }; }
     });
   }
-  if (operation === 'unlink') { volumeFor(target, args.expectedMount); fs.unlinkSync(target); return {}; }
+  if (operation === 'unlink') { volumeFor(target, args.expectedMount); unlinkFile(target); return {}; }
   if (operation === 'rename') { volumeFor(target, args.expectedMount); fs.renameSync(args.source, target); return {}; }
   if (operation === 'unlinkMany') {
     const deleted = [];
     for (const filename of args.paths) {
-      try { volumeFor(filename); fs.unlinkSync(filename); deleted.push(filename); } catch {}
+      try { volumeFor(filename); unlinkFile(filename); deleted.push(filename); } catch {}
     }
     return deleted;
   }
@@ -153,6 +160,30 @@ function execute(operation, args) {
   const disk = probe(target, operation === 'test' || operation === 'probe' || operation === 'stats' || operation === 'retention', args.expectedMount);
   if (operation === 'probe' || operation === 'test') return { ...disk, created };
   if (operation === 'inventory') return { ...disk, files: inventory(target, args) };
+  if (operation === 'recordingHealth') {
+    const cameras = [];
+    for (const id of args.cameraIds) {
+      if (!id || id === '.' || id === '..' || path.basename(id) !== id) continue;
+      const directory = path.join(target, id);
+      const files = [];
+      try {
+        if (!fs.lstatSync(directory).isDirectory()) throw new Error('Kameraordner fehlt.');
+        const names = fs.readdirSync(directory).filter(name => !name.startsWith('.') && !/\.(?:partial|tmp)\./i.test(name) && /\.mp4$/i.test(name)).sort().reverse().slice(0, 4);
+        for (const name of names) {
+          const fullPath = path.join(directory, name);
+          try {
+            const stat = fs.lstatSync(fullPath);
+            if (!stat.isFile()) continue;
+            let duration = null;
+            try { duration = Number(fs.readFileSync(fullPath + '.complete', 'utf8')); } catch {}
+            files.push({ fullPath, name, size: stat.size, mtimeMs: stat.mtimeMs, duration: duration > 0 && Number.isFinite(duration) ? duration : null });
+          } catch {}
+        }
+      } catch {}
+      cameras.push({ id, files });
+    }
+    return { ...disk, cameras };
+  }
   if (operation === 'stats') {
     const files = inventory(target, { recursive: true });
     const size = files.reduce((total, file) => total + file.size, 0);
@@ -172,7 +203,7 @@ function execute(operation, args) {
       const expired = args.maxDays > 0 && now - file.mtimeMs > args.maxDays * 86400000;
       const emergency = args.minFreeSpaceGb > 0 && free < args.minFreeSpaceGb * 1024 ** 3 && now - file.mtimeMs > 48 * 3600000;
       if (!expired && !emergency) continue;
-      try { fs.unlinkSync(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size; free += file.size; } catch {}
+      try { unlinkFile(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size; free += file.size; } catch {}
     }
     const clean = (directory, depth = 0) => {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {

@@ -8,6 +8,7 @@ import { ensureDefaultStorageTarget } from "./storage";
 import { effectiveRecordingMode, type RecordingMode } from "@/lib/recordingPolicy";
 
 const MEDIA_MTX_API = process.env.MEDIAMTX_API_URL ?? "http://127.0.0.1:9997";
+const { RECORDING_COMPLETE_COMMAND } = require("../../../scripts/recording-completion");
 
 export type CameraNvrConfig = {
   recordEnabled: boolean;
@@ -130,7 +131,7 @@ export async function syncCameraWithMediaMtx(cameraId: string): Promise<{ ok: bo
     const mtxConfig: Record<string, any> = {
       ...mediaSourceConfig({ camera, uri: rawStreamUri, source: sourceUrl, alwaysOn: recordingRequested }),
       record: recordingActive,
-      runOnRecordSegmentComplete: "",
+      runOnRecordSegmentComplete: RECORDING_COMPLETE_COMMAND,
       ...(recordingActive
         ? {
             recordPath: recordPattern,

@@ -46,6 +46,7 @@ type SettingsData = {
   ntfyTopic: string | null;
   ntfyServer: string | null;
   ntfyCameraStatusEnabled: boolean;
+  ntfyRecordingAlertsEnabled: boolean;
   telegramBotToken: string | null;
   telegramChatId: string | null;
   telegramEnabled: boolean;
@@ -100,6 +101,7 @@ export function SettingsModal({
     ntfyTopic: "",
     ntfyServer: "",
     ntfyCameraStatusEnabled: false,
+    ntfyRecordingAlertsEnabled: false,
     telegramBotToken: "",
     telegramChatId: "",
     telegramEnabled: true,
@@ -218,6 +220,7 @@ export function SettingsModal({
         ntfyTopic: json.ntfyTopic || "",
         ntfyServer: json.ntfyServer || "",
         ntfyCameraStatusEnabled: Boolean(json.ntfyCameraStatusEnabled),
+        ntfyRecordingAlertsEnabled: Boolean(json.ntfyRecordingAlertsEnabled),
         telegramBotToken: json.telegramBotToken || "",
         telegramChatId: json.telegramChatId || "",
         telegramEnabled: json.telegramEnabled ?? true,
@@ -254,6 +257,7 @@ export function SettingsModal({
           ntfyTopic: data.ntfyTopic?.trim() || null,
           ntfyServer: data.ntfyServer?.trim() || null,
           ntfyCameraStatusEnabled: data.ntfyCameraStatusEnabled,
+          ntfyRecordingAlertsEnabled: data.ntfyRecordingAlertsEnabled,
           telegramBotToken: data.telegramBotToken?.trim() || null,
           telegramChatId: data.telegramChatId?.trim() || null,
           telegramEnabled: data.telegramEnabled,
@@ -1137,6 +1141,12 @@ export function SettingsModal({
                           )}
                         </span>
                       </div>
+                    </label>
+                    <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                      <input type="checkbox" className="toggle toggle-warning toggle-xs mt-0.5" checked={data.ntfyRecordingAlertsEnabled} onChange={(event) => setData({ ...data, ntfyRecordingAlertsEnabled: event.target.checked })} />
+                      <span className="text-xs text-slate-200">Aufnahmefehler und Wiederherstellung über ntfy melden
+                        <span className="mt-1 block text-[11px] text-slate-400">Nur für Kameras mit aktivierten Benachrichtigungen. Meldet Statuswechsel statt jede Prüfung.</span>
+                      </span>
                     </label>
 
                     <div className="flex justify-end pt-1">

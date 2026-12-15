@@ -28,6 +28,8 @@ type CameraHealthData = {
   disconnects24h: number;
   uptimePercent: number;
   isRecording?: boolean;
+  recordingDetail?: string;
+  lastFinishedClip?: string | null;
   isSchedulePaused?: boolean;
   scheduleWindow?: string | null;
   streamBroken?: boolean;
@@ -375,6 +377,7 @@ export function HealthDashboardModal({
                         )}
                       </div>
 
+                      {cam.recordingDetail && <p className="mt-1 text-[11px] text-slate-400">{cam.recordingDetail}{cam.lastFinishedClip ? ` · Letzter fertiger Clip: ${new Date(cam.lastFinishedClip).toLocaleString("de-DE")}` : ""}</p>}
                       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
                         {cam.isOnline ? (
                           <span>

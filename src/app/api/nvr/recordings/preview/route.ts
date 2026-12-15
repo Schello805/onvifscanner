@@ -1,14 +1,24 @@
 import { createHash } from "crypto";
-import { execFile } from "child_process";
+import { execFile, type ChildProcess, type ExecFileOptionsWithBufferEncoding } from "child_process";
 import { promises as fs } from "fs";
 import path from "path";
 import { promisify } from "util";
 import { recordingFile } from "@/lib/recordingFile";
+import { getLoadState } from "@/lib/operations";
+import { runStorageIO } from "@/lib/nvr/storageIO";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const run = promisify(execFile);
+const previewChildren = new Set<ChildProcess>();
+function runPreview(command: string, args: string[], options: ExecFileOptionsWithBufferEncoding) {
+  if (previewChildren.size >= 1) throw new Error("Preview busy");
+  const pending = run(command, args, options);
+  previewChildren.add(pending.child);
+  pending.child.once("close", () => previewChildren.delete(pending.child));
+  return pending;
+}
 
 type ThumbJob = {
   promise: Promise<Buffer>;
@@ -23,7 +33,8 @@ const thumbQueue: Array<() => void> = [];
 let lastThumbCleanup = 0;
 
 async function runLimitedThumb<T>(fn: () => Promise<T>): Promise<T> {
-  if (runningThumbs >= 2) {
+  if (runningThumbs >= 1) {
+    if (thumbQueue.length >= 2) throw new Error("Preview busy");
     await new Promise<void>((resolve) => thumbQueue.push(resolve));
   } else {
     runningThumbs += 1;
@@ -105,11 +116,10 @@ export async function GET(request: Request) {
       return new Response("Clip ID missing", { status: 400 });
     }
     const rawTime = Number(params.get("t") || "0");
-    // Quantize to 2-second buckets for high cache hit rate while scrubbing
-    const quantizedSec = Math.max(0, Math.floor((Number.isFinite(rawTime) ? rawTime : 0) / 2) * 2);
+    const quantizedSec = Math.max(0, Math.floor((Number.isFinite(rawTime) ? rawTime : 0) / 5) * 5);
 
     const source = await recordingFile(clipId);
-    const stat = await fs.stat(source);
+    const stat = await runStorageIO("stat", { path: source });
     const baseDir = path.resolve(
       process.env.PLAYBACK_CACHE_DIR || path.join(process.cwd(), "data", "playback-cache"),
       "thumbs"
@@ -131,6 +141,7 @@ export async function GET(request: Request) {
       });
     } catch {}
 
+    if (!getLoadState().optionalWork) return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", "Retry-After": "5" } });
     let job = activeThumbJobs.get(jobKey);
     if (!job || job.controller.signal.aborted) {
       const controller = new AbortController();
@@ -142,11 +153,12 @@ export async function GET(request: Request) {
       };
       created.promise = runLimitedThumb(async () => {
         controller.signal.throwIfAborted();
+        if (!getLoadState().optionalWork) throw new Error("Preview busy");
         await fs.mkdir(baseDir, { recursive: true });
         void cleanupThumbDir(baseDir);
 
         // Extract single keyframe closest to quantizedSec (0 non-keyframes decoded!)
-        const { stdout } = await run(
+        const { stdout } = await runPreview(
           "ffmpeg",
           [
             "-nostdin",
@@ -184,7 +196,7 @@ export async function GET(request: Request) {
         let frameBuf = stdout as unknown as Buffer;
         // Fallback without -skip_frame nokey if quantizedSec landed slightly after final keyframe
         if (!frameBuf || frameBuf.length < 64) {
-          const retry = await run(
+          const retry = await runPreview(
             "ffmpeg",
             [
               "-nostdin",
@@ -253,6 +265,7 @@ export async function GET(request: Request) {
       return new Response(null, { status: 499 });
     }
     const msg = error instanceof Error ? error.message : "Vorschau fehlgeschlagen";
+    if (msg === "Preview busy") return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", "Retry-After": "5" } });
     return new Response(msg, { status: msg === "Access denied" ? 403 : 404 });
   }
 }

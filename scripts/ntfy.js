@@ -125,19 +125,20 @@ async function sendCameraNotification(prisma, camera, message, options = {}) {
 
   // Evaluate ntfy eligibility
   const ntfyTopic = String(settings?.ntfyTopic || '').trim();
-  const ntfyEligible = Boolean(ntfyTopic) && (!options.statusNotification || Boolean(settings?.ntfyCameraStatusEnabled));
+  const ntfyEligible = Boolean(ntfyTopic) && (!options.statusNotification || Boolean(settings?.ntfyCameraStatusEnabled)) && (!options.recordingNotification || Boolean(settings?.ntfyRecordingAlertsEnabled));
 
   // Evaluate Telegram eligibility
   const telegramBotToken = String(settings?.telegramBotToken || '').trim();
   const telegramChatId = String(settings?.telegramChatId || '').trim();
   const telegramEnabled = settings?.telegramEnabled !== false;
-  const telegramEligible = Boolean(telegramBotToken && telegramChatId && telegramEnabled) &&
+  const telegramEligible = !options.recordingNotification && Boolean(telegramBotToken && telegramChatId && telegramEnabled) &&
     (!options.statusNotification || Boolean(settings?.telegramCameraStatusEnabled));
 
   // Evaluate Web-Push eligibility
-  const webpushEligible = hasSubscriptions() && (!options.statusNotification);
+  const webpushEligible = hasSubscriptions() && !options.statusNotification && !options.recordingNotification;
 
   if (!ntfyEligible && !telegramEligible && !webpushEligible) {
+    if (options.recordingNotification) return { sent: false, reason: 'recording-notifications-disabled' };
     if (options.statusNotification) {
       return { sent: false, reason: 'status-notifications-disabled' };
     }

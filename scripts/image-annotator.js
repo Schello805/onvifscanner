@@ -33,7 +33,7 @@ function escapeXml(unsafe) {
  * @returns {Promise<Buffer>} - Annotated JPEG buffer
  */
 async function annotateDetectedObjects(imageBuffer, detections = [], options = {}) {
-  if (!Buffer.isBuffer(imageBuffer) || !Array.isArray(detections) || detections.length === 0) {
+  if (!Buffer.isBuffer(imageBuffer) || !Array.isArray(detections) || (detections.length === 0 && !options.ignoreRegions?.length)) {
     return imageBuffer;
   }
 
@@ -55,6 +55,12 @@ async function annotateDetectedObjects(imageBuffer, detections = [], options = {
 
     const plates = Array.isArray(options.plates) ? options.plates : [];
     const svgElements = [];
+    for (const region of options.ignoreRegions || []) {
+      const values = [region.x, region.y, region.width, region.height];
+      if (!values.every(Number.isFinite)) continue;
+      const [left, top, regionWidth, regionHeight] = values.map(value => Math.max(0, Math.min(1, value)));
+      svgElements.push(`<rect x="${left * width}" y="${top * height}" width="${regionWidth * width}" height="${regionHeight * height}" fill="#64748b" fill-opacity="0.35" stroke="#94a3b8"/>`);
+    }
 
     // Find vehicles in detections
     const vehicleDetections = detections.filter((d) =>

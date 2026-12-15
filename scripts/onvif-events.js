@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const { sendCameraNotification, fetchCameraImage } = require('./ntfy');
 const { saveSnapshotFile, deleteSnapshotFile } = require('./image-annotator');
 const { motionCooldownSeconds, shouldAcceptExternalMotion } = require('./motion-policy');
+const { recordMotionDecision } = require('./operational-state');
+const { getLoadState } = require('./load-governor');
 
 function escapeXml(value) {
   if (!value) return '';
@@ -386,7 +388,11 @@ class OnvifEventManager {
 
     try {
       const currentCamera = await this.prisma.camera.findUnique({ where: { id: cam.id } });
-      if (!currentCamera || !shouldAcceptExternalMotion(currentCamera, effectiveTimestamp)) return;
+      if (!currentCamera) return;
+      if (!shouldAcceptExternalMotion(currentCamera, effectiveTimestamp)) {
+        recordMotionDecision(currentCamera, { outcome: 'rejected', reason: 'native_policy', detail: 'ONVIF-Ereignis verworfen: Zeitfenster oder erforderliche serverseitige Prüfung.' });
+        return;
+      }
       const cooldownMs = motionCooldownSeconds(currentCamera) * 1000;
       const maxSessionDurationMs = 10 * 60 * 1000;
 
@@ -396,6 +402,7 @@ class OnvifEventManager {
         const isWithinMaxSession = (now - session.lastNotifiedAt) < maxSessionDurationMs;
         if (isWithinCooldown && isWithinMaxSession) {
           session.lastMotionSeenAt = now;
+          recordMotionDecision(currentCamera, { outcome: 'rejected', reason: 'native_cooldown', detail: 'ONVIF-Folgeereignis gehört zur bereits gemeldeten Bewegung.' });
           return;
         }
       }
@@ -408,6 +415,7 @@ class OnvifEventManager {
         select: { id: true, timestamp: true },
       });
       if (recentEvent) {
+        recordMotionDecision(currentCamera, { outcome: 'rejected', reason: 'native_cooldown', detail: 'Im Cooldown wurde bereits ein Ereignis gespeichert.' });
         this.cameraMotionSessions.set(cam.id, {
           lastNotifiedAt: recentEvent.timestamp ? recentEvent.timestamp.getTime() : now,
           lastMotionSeenAt: now,
@@ -419,7 +427,7 @@ class OnvifEventManager {
       let snapshotUrl = null;
       let fetchedImage = null;
 
-      if (currentCamera.notificationsEnabled) {
+      if (currentCamera.notificationsEnabled && getLoadState().optionalWork) {
         try {
           fetchedImage = await fetchCameraImage(currentCamera);
           if (fetchedImage?.data) {
@@ -440,6 +448,7 @@ class OnvifEventManager {
         }
       });
       this.lastAlarmTimes.set(cam.id, now);
+      recordMotionDecision(currentCamera, { outcome: 'accepted', reason: 'native_event', detail: 'Natives ONVIF-Ereignis nach Zeitfenster- und Cooldown-Prüfung gespeichert; kein Pixelvergleich.', imageUrl: snapshotUrl || undefined });
       this.cameraMotionSessions.set(cam.id, {
         lastNotifiedAt: now,
         lastMotionSeenAt: now,
@@ -449,7 +458,7 @@ class OnvifEventManager {
           this.prisma,
           currentCamera,
           'Bewegung erkannt (ONVIF)',
-          fetchedImage?.data ? { imageBuffer: Buffer.from(fetchedImage.data), contentType: fetchedImage.contentType || 'image/jpeg' } : {}
+          fetchedImage?.data ? { imageBuffer: Buffer.from(fetchedImage.data), contentType: fetchedImage.contentType || 'image/jpeg' } : { includeImage: false }
         );
       }
       await this.updateEventHealth(cam.id, 'active', 'onvif', null, true, effectiveTimestamp);

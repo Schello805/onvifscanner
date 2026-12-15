@@ -29,7 +29,7 @@ export function useScrubThumbnail(
 ): { url: string | null; loading: boolean } {
   const quantized =
     clipId && typeof offsetSec === "number" && Number.isFinite(offsetSec)
-      ? Math.max(0, Math.floor(offsetSec / 2) * 2)
+      ? Math.max(0, Math.floor(offsetSec / 5) * 5)
       : null;
   const cacheKey = clipId && quantized !== null ? `${clipId}:${quantized}` : null;
 
@@ -85,7 +85,7 @@ export function useScrubThumbnail(
           );
         }
       }
-    }, 60);
+    }, 180);
 
     return () => {
       window.clearTimeout(timer);
@@ -96,5 +96,5 @@ export function useScrubThumbnail(
   if (!cacheKey) return { url: null, loading: false };
   const immediateCached = thumbUrlCache.get(cacheKey);
   if (immediateCached) return { url: immediateCached, loading: false };
-  return { url: state.url, loading: state.loading };
+  return state.key === cacheKey ? { url: state.url, loading: state.loading } : { url: null, loading: true };
 }

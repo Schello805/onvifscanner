@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { effectiveRecordingMode, normalizeRecordingMode } from "@/lib/recordingPolicy";
+import { readOperationalState } from "@/lib/operations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -94,6 +95,7 @@ function classifyTrack(rawTrack: unknown): NormalizedTrack | null {
 export async function GET() {
   try {
     const nowMs = Date.now();
+    const operations = await readOperationalState();
     const nowDate = new Date(nowMs);
     const yesterday = new Date(nowMs - 24 * 60 * 60 * 1000);
 
@@ -235,7 +237,9 @@ export async function GET() {
 
       const normRecMode = normalizeRecordingMode(cam);
       const effRecMode = effectiveRecordingMode(cam, nowDate);
-      const isRecording = Boolean(cam.recordEnabled && effRecMode !== "off");
+      const recordingConfigured = Boolean(cam.recordEnabled && effRecMode !== "off");
+      const operation = operations.cameras[cam.id];
+      const isRecording = Boolean(operation && nowMs - Date.parse(operation.checkedAt) < 60000 && operation.recording === "writing");
       const isSchedulePaused = Boolean(
         cam.recordEnabled && normRecMode === "scheduled_continuous" && effRecMode === "off"
       );
@@ -244,7 +248,7 @@ export async function GET() {
           ? `${cam.motionScheduleStart || "22:00"}–${cam.motionScheduleEnd || "06:00"}`
           : null;
       const isOnline = cam.status?.isOnline ?? false;
-      const streamBroken = Boolean(isOnline && isRecording && !isStreaming);
+      const streamBroken = Boolean(isOnline && recordingConfigured && !isStreaming);
 
       // Hide bogus legacy thumbnail-width resolutions ("512×...", "200×...") until auto-healed
       const cleanResolution =
@@ -265,6 +269,10 @@ export async function GET() {
         disconnects24h: disconnects,
         uptimePercent,
         isRecording,
+        recordingConfigured,
+        recordingStatus: operation?.recording || "unknown",
+        recordingDetail: operation?.detail || "Noch kein Schreibnachweis",
+        lastFinishedClip: operation?.lastFinishedClip || null,
         isSchedulePaused,
         scheduleWindow,
         streamBroken,

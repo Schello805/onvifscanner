@@ -4,6 +4,19 @@
 
 # ONVIFscanner NVR
 
+## Neu in 0.23.0: Betriebsstatus und Lastschutz
+
+- **Monitore → Betriebsstatus**: Tatsächliches Dateiwachstum, Stream-Datenempfang, Speicherstatus, letzter fertiger Clip und letzte lesbare Videostichprobe je Kamera. Erst nachgewiesenes Dateiwachstum ergibt ein rotes **REC**; eine konfigurierte Aufnahme allein reicht nicht. Ohne aktuelle Prüfung bleibt der Zustand unbekannt. Die Prüfung läuft alle 15 Sekunden, unabhängig von geöffneten Browsern.
+- **Automatischer Lastschutz**: Ab wiederholt 80% CPU / 85% RAM wird die Analyse seltener und mit nur einem parallelen Auftrag ausgeführt, ab 95% CPU / 93% RAM noch zurückhaltender. Drei niedrige Messungen geben die normale Arbeitsweise wieder frei. Aufnahme und Live-Transport werden nicht abgeschaltet. Linux-cgroup-v2-CPU-/RAM-Limits werden berücksichtigt. Weniger häufige Analyse kann kurze Bewegungen verpassen; der Lastschutz wird deshalb angezeigt.
+- **Aufnahmeprotokoll**: Fehlendes Dateiwachstum, verspätete Folgeclips, nachweisbare Lücken von mehr als fünf Sekunden sowie nicht lesbare Videostichproben werden protokolliert. Eine Startfrist und Zeitprofile verhindern vorschnelle Warnungen. Je Prüflauf wird höchstens ein neuer fertiger Clip anhand eines einzelnen dekodierten Bildes geprüft, nur bei freier Kapazität. Das ist keine vollständige Prüfung aller Frames und keine Garantie lückenloser Aufnahmen. Alte Clips ohne Abschlussmarker werden erst mit vorhandenem Folgeclip als abgeschlossen behandelt.
+- **Optionale ntfy-Warnungen**: In Einstellungen → ntfy „Aufnahmefehler und Wiederherstellung … melden“ aktivieren. Zusätzlich müssen Benachrichtigungen bei der jeweiligen Kamera aktiviert sein. Nur Zustandsänderungen werden gemeldet; wiederholte Prüfungen erzeugen keine Alarmflut. Nachgewiesene Wiederherstellung füllt frühere Lücken nicht nachträglich auf.
+- **Bewegungsdiagnose**: Im Betriebsstatus zeigen Messwerte und konkrete Gründe, warum ein Kandidat bestätigt, verworfen oder übersprungen wurde (Schwelle, Helligkeit, Maske, Bestätigung, Cooldown, Zeitfenster, Bildfehler oder natives ONVIF-Ereignis). Bestätigte Serverereignisse erhalten bei freier Kapazität ein Diagnosebild mit roter Bewegungsmarkierung und grau dargestellten Ausschlussflächen. Graue Flächen sind eine Diagnosehilfe, keine Datenschutz-Verpixelung. Für verworfene Kandidaten werden keine zusätzlichen Bilder erzeugt.
+- **Aufgeräumte Wiedergabe**: ±10 Sekunden bleiben direkt sichtbar; größere Sprünge liegen unter „Weitere Zeitsprünge“, Zuschneiden/Teilen/Löschen unter „Mehr“. Download bleibt direkt erreichbar. Scrub-Vorschaubilder sind ungefähre Keyframe-Vorschauen in 5-Sekunden-Stufen, werden verzögert angefordert und wiederverwendet. Bei hoher Last werden nur vorhandene Vorschauen geliefert; neue Vorschauen haben höchstens einen gleichzeitigen FFmpeg-Auftrag und zwei Wartende. Der eigentliche Abspielzeitpunkt bleibt davon unabhängig.
+
+Die begrenzte Diagnosehistorie liegt lokal in `data/operations.json` (maximal 200 Aufnahme-Meldungen und 300 Bewegungsentscheidungen), nicht auf dem NVR-Speicher. Sie ist über die bestehende API-Zugriffssicherung geschützt. Wiederholte gleichartige Ablehnungen werden höchstens einmal je Kamera und Minute gespeichert. Nach einem Neustart wird der aktuelle Kamerastatus erneut ermittelt, nicht aus alten REC-Anzeigen übernommen.
+
+Prüfungen: `npm run test:operations`, `npm run test:operations:browser` und optional `node scripts/test-operations.js --media` (benötigt FFmpeg). Die Browserprüfung nutzt Chromium mit Smartphone-Viewport; reale Kameras und iOS-Geräte müssen zusätzlich im Betrieb geprüft werden.
+
 Local-first Web-App zum Finden und Identifizieren von ONVIF-, RTSP- und HTTP/IP-Kameras im eigenen Netzwerk.
 
 > Hinweis zur Lizenz: Dieses Projekt ist **source-available** zur freien Nutzung **für nicht-kommerzielle Zwecke** (siehe `LICENSE`). Es ist damit **nicht** “Open Source” im OSI-Sinne, auch wenn der Quellcode öffentlich ist.

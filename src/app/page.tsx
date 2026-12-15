@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { OperationsPanel, operationIsFresh } from "@/components/camera/OperationsPanel";
+import type { OperationsSnapshot } from "@/lib/operations";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { loadWallData, saveWallData, type MotionRegion, type WallCamera } from "@/lib/cameraWall";
@@ -136,6 +138,7 @@ export default function CameraWallPage() {
   const [activityCameraId, setActivityCameraId] = useState("");
   const [selectedSnapshot, setSelectedSnapshot] = useState<{ url: string; title: string } | null>(null);
   const [mounted, setMounted] = useState(false);
+  const [operations, setOperations] = useState<OperationsSnapshot | null>(null);
   const [groupModal, setGroupModal] = useState<{
     type: "rename" | "delete";
     groupName: string;
@@ -1323,6 +1326,7 @@ export default function CameraWallPage() {
         </div>
       )}
       <div className={`camera-wall-toolbar mb-2.5 sm:mb-3.5 ${(isFullscreen && !controlsVisible) || mobileFocusMode ? "hidden" : "block"}`}>
+        <OperationsPanel onSnapshot={setOperations} />
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
           <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap min-w-0">
             <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight whitespace-nowrap">Monitore</h1>
@@ -1336,7 +1340,7 @@ export default function CameraWallPage() {
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
                 </span>
                 <span className="whitespace-nowrap">
-                  {cameras.filter((camera) => effectiveRecordingMode(camera) !== "off").length} REC {storageWarnings.length ? "· Speicher prüfen" : "aktiv"}
+                  {Object.values(operations?.cameras || {}).filter(camera => operationIsFresh(camera) && camera.recording === "writing").length} schreiben · {cameras.filter((camera) => effectiveRecordingMode(camera) !== "off").length} aktiviert
                 </span>
                 <button
                   type="button"
@@ -1556,7 +1560,8 @@ export default function CameraWallPage() {
             const isLive = liveCameras.has(camera.id);
             const isOffline = camera.status && camera.status.isOnline === false;
             const effectiveRecordMode = effectiveRecordingMode(camera);
-            const isRecordingNow = effectiveRecordMode !== "off";
+            const operation = operations?.cameras[camera.id];
+            const isRecordingNow = operationIsFresh(operation) && operation?.recording === "writing";
             return (
               <article 
                 key={camera.id} 
@@ -1893,6 +1898,7 @@ export default function CameraWallPage() {
                           REC
                         </span>
                       )}
+                      {!isRecordingNow && effectiveRecordMode !== "off" && <span className="text-[9px] text-amber-200" title={operation?.detail || "Noch kein Schreibnachweis"}>{operationIsFresh(operation) && operation?.recording === "idle" ? "Bereit" : "REC prüfen"}</span>}
                       {isOffline ? <span className="shrink-0 rounded bg-red-500 px-1 text-[9px] uppercase tracking-wider font-bold leading-tight">Offline</span> : null}
                       {isLive && !isOffline ? (
                         <span className="shrink-0 inline-flex items-center gap-1">

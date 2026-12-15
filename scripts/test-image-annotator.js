@@ -91,6 +91,10 @@ async function runTests() {
   assert.ok(Buffer.isBuffer(motionAnnotated));
   const motionMeta = await sharp(motionAnnotated).metadata();
   assert.equal(motionMeta.width, 640);
+  const masked = await annotateDetectedObjects(baseImage, [], { ignoreRegions: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.2 }] });
+  assert.notDeepEqual(masked, baseImage);
+  const maskedPixel = await sharp(masked).extract({ left: 100, top: 100, width: 1, height: 1 }).raw().toBuffer();
+  assert.ok(maskedPixel[0] > 45);
   // Test 9: extractMotionBoundingBox returns null for full-screen / diffuse motion
   const fullMap = new Uint8Array(testW * testH);
   fullMap.fill(1);

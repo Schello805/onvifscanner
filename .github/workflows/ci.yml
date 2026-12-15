@@ -42,6 +42,8 @@ jobs:
           npm run test:playback
           npm run test:playback:browser
           npm run test:version:browser
+          npm run test:operations:browser
+          node scripts/test-operations.js --media
 
       - name: RTSP recording and reconnect
         run: |

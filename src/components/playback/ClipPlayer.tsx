@@ -984,29 +984,11 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                   </div>
                 )}
 
-                {/* Rapid Skip Buttons (-5m, -1m, -10s, +10s, +1m, +5m) */}
                 <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-950 p-0.5">
                   <button
                     type="button"
-                    onClick={() => seekRelative(-300)}
-                    className="hidden md:inline-flex items-center rounded px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white transition font-mono text-[11px]"
-                    title="5 Minuten zurück"
-                  >
-                    -5m
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => seekRelative(-60)}
-                    className="inline-flex items-center gap-0.5 rounded px-2 py-1 text-slate-300 hover:bg-slate-800 hover:text-white transition font-mono text-[11px] font-semibold"
-                    title="1 Minute zurück (Taste J)"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>-1m</span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => seekRelative(-10)}
-                    className="inline-flex items-center rounded px-2 py-1 text-slate-300 hover:bg-slate-800 hover:text-white transition font-mono text-[11px] font-semibold"
+                    className="inline-flex items-center rounded px-2 min-h-11 py-1 text-slate-300 hover:bg-slate-800 hover:text-white transition font-mono text-[11px] font-semibold"
                     title="10 Sekunden zurück (Pfeil links)"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
@@ -1015,16 +997,38 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                   <button
                     type="button"
                     onClick={() => seekRelative(10)}
-                    className="inline-flex items-center rounded px-2 py-1 text-slate-300 hover:bg-slate-800 hover:text-white transition font-mono text-[11px] font-semibold"
+                    className="inline-flex items-center rounded px-2 min-h-11 py-1 text-slate-300 hover:bg-slate-800 hover:text-white transition font-mono text-[11px] font-semibold"
                     title="10 Sekunden vor (Pfeil rechts)"
                   >
                     <span>+10s</span>
                     <ChevronRight className="h-3.5 w-3.5" />
                   </button>
+                </div>
+
+                <details className="rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-300">
+                  <summary className="flex min-h-11 cursor-pointer items-center">Weitere Zeitsprünge</summary>
+                  <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => seekRelative(-300)}
+                    className="inline-flex items-center rounded px-2 min-h-11 py-1 text-slate-400 hover:bg-slate-800 hover:text-white transition font-mono text-[11px]"
+                    title="5 Minuten zurück"
+                  >
+                    -5m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => seekRelative(-60)}
+                    className="inline-flex items-center gap-0.5 rounded px-2 min-h-11 py-1 text-slate-300 hover:bg-slate-800 hover:text-white transition font-mono text-[11px] font-semibold"
+                    title="1 Minute zurück (Taste J)"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>-1m</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => seekRelative(60)}
-                    className="inline-flex items-center gap-0.5 rounded px-2 py-1 text-slate-300 hover:bg-slate-800 hover:text-white transition font-mono text-[11px] font-semibold"
+                    className="inline-flex items-center gap-0.5 rounded px-2 min-h-11 py-1 text-slate-300 hover:bg-slate-800 hover:text-white transition font-mono text-[11px] font-semibold"
                     title="1 Minute vor (Taste L)"
                   >
                     <span>+1m</span>
@@ -1033,12 +1037,13 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                   <button
                     type="button"
                     onClick={() => seekRelative(300)}
-                    className="hidden md:inline-flex items-center rounded px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white transition font-mono text-[11px]"
+                    className="inline-flex items-center rounded px-2 min-h-11 py-1 text-slate-400 hover:bg-slate-800 hover:text-white transition font-mono text-[11px]"
                     title="5 Minuten vor"
                   >
                     +5m
                   </button>
-                </div>
+                  </div>
+                </details>
 
                 <button
                   type="button"
@@ -1086,6 +1091,16 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                   </button>
                 </div>
 
+                <a
+                  href={activeClip.downloadUrl}
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white transition"
+                  title="Aktuellen Abschnitt als MP4 herunterladen"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </a>
+                <details className="rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-300">
+                  <summary className="flex min-h-11 cursor-pointer items-center">Mehr</summary>
+                  <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -1104,7 +1119,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                       return next;
                     });
                   }}
-                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                  className={`inline-flex h-11 w-11 items-center justify-center rounded-lg border transition ${
                     trimOpen
                       ? "border-cyan-400 bg-cyan-500/25 text-cyan-200"
                       : "border-slate-800 bg-slate-950 text-cyan-300 hover:bg-slate-800 hover:text-white"
@@ -1114,19 +1129,13 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                   <Scissors className="h-3.5 w-3.5" />
                 </button>
 
-                <a
-                  href={activeClip.downloadUrl}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white transition"
-                  title="Aktuellen Abschnitt als MP4 herunterladen"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                </a>
+
 
                 <button
                   type="button"
                   onClick={() => handleShareClip(activeClip.id)}
                   disabled={sharingClip}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-amber-300 hover:bg-slate-800 hover:text-white transition disabled:opacity-50"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-amber-300 hover:bg-slate-800 hover:text-white transition disabled:opacity-50"
                   title="Link zu diesem Videoabschnitt teilen (48h gültig)"
                 >
                   <Share2 className={`h-3.5 w-3.5 ${sharingClip ? "animate-spin" : ""}`} />
@@ -1135,11 +1144,15 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                 <button
                   type="button"
                   onClick={() => handleDeleteClip(activeClip)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-900/40 bg-rose-950/20 text-rose-300 hover:bg-rose-900/40 transition"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-rose-900/40 bg-rose-950/20 text-rose-300 hover:bg-rose-900/40 transition"
                   title="Diesen Aufnahmeabschnitt löschen"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
+
+
+                  </div>
+                </details>
 
                 <button
                   type="button"

@@ -7,6 +7,7 @@ import { decryptSecret, ENC_PREFIX, MASKED_PASSWORD } from "@/lib/security";
 import { getFfmpegHwaccelArgs } from "@/lib/ffmpegHwaccel";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { getLoadState } from "@/lib/operations";
 
 const execFileAsync = promisify(execFile);
 
@@ -57,16 +58,21 @@ let inFlight = 0;
 const waiters: Array<() => void> = [];
 
 async function acquireSlot(max: number, signal?: AbortSignal): Promise<void> {
-  if (inFlight < max) {
+  signal?.throwIfAborted();
+  const canAcquire = () => inFlight < (getLoadState().optionalWork ? max : 1);
+  if (canAcquire()) {
     inFlight += 1;
     return;
   }
+  if (waiters.length >= 32) throw new Error("Thumbnail queue busy");
   await new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error("Aborted before acquire"));
       return;
     }
     const wake = () => {
+      if (!canAcquire()) { waiters.unshift(wake); return; }
+      inFlight += 1;
       if (signal) signal.removeEventListener("abort", onAbort);
       resolve();
     };
@@ -79,7 +85,6 @@ async function acquireSlot(max: number, signal?: AbortSignal): Promise<void> {
 
     waiters.push(wake);
   });
-  inFlight += 1;
 }
 
 function releaseSlot() {
@@ -258,8 +263,9 @@ export async function POST(req: Request) {
 
   let acquired = false;
   try {
-    const maxConcurrency = clampInt(process.env.THUMBNAIL_MAX_CONCURRENCY ?? 4, 1, 8);
-    const cacheTtlMs = clampInt(process.env.THUMBNAIL_CACHE_TTL_MS ?? 10_000, 0, 300_000);
+    const load = getLoadState();
+    const maxConcurrency = load.optionalWork ? clampInt(process.env.THUMBNAIL_MAX_CONCURRENCY ?? 4, 1, 8) : 1;
+    const cacheTtlMs = load.optionalWork ? clampInt(process.env.THUMBNAIL_CACHE_TTL_MS ?? 10_000, 0, 300_000) : 30_000;
     const attemptLog: string[] = [];
     let attempts = 0;
     let authFailures = 0;
@@ -324,9 +330,6 @@ export async function POST(req: Request) {
       credCandidates.push(undefined);
     }
 
-    await acquireSlot(maxConcurrency, req.signal);
-    acquired = true;
-
     for (const url of parsedCandidates) {
       const cacheKey = `${url.toString()}|s=${size}|h=${outputHeight ?? 0}|q=${quality}|o=${outputMode}|u=${resolvedDirectCreds?.username ?? ""}`;
       const cached = cache.get(cacheKey);
@@ -345,6 +348,10 @@ export async function POST(req: Request) {
         });
       }
 
+      if (!acquired) {
+        await acquireSlot(maxConcurrency, req.signal);
+        acquired = true;
+      }
       attemptLog.push(`Try: ${url.toString()}`);
       let ab: ArrayBuffer | undefined;
       let contentType = "";
