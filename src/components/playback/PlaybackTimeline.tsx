@@ -7,6 +7,7 @@ import { formatMinutesToTime, getTodayStr } from "@/components/playback/playback
 import type { PlaybackState } from "./usePlaybackPage";
 import { recordingDayPosition } from "./playbackTiming";
 import { PlaybackScrubber } from "./PlaybackScrubber";
+import { useScrubThumbnail } from "./useScrubThumbnail";
 
 function formatTimelineTime(seconds: number) {
   const time = Math.max(0, Math.min(86400, Math.floor(seconds)));
@@ -38,6 +39,8 @@ export function PlaybackTimeline({ pb, embedded = false }: { pb: PlaybackState; 
     timelinePanStepMinutes,
     timelinePanLabel,
   } = pb;
+
+  const hoverThumb = useScrubThumbnail(hoverScrubber?.clipId, hoverScrubber?.offsetSec);
 
   // Motion events: when cameras are explicitly filtered, show only those; otherwise show all cameras' motions on the timeline!
   const timelineMotionEvents = useMemo(() => {
@@ -360,6 +363,8 @@ export function PlaybackTimeline({ pb, embedded = false }: { pb: PlaybackState; 
               hasRecording: Boolean(recording),
               hasMotion: Boolean(motionEventNear),
               clipName: motionEventNear ? motionEventNear.cameraName : recording?.clip.cameraName,
+              clipId: recording?.clip.id,
+              offsetSec: recording ? Math.max(0, seconds - recording.startSec) : undefined,
             });
           }}
           onScrubStart={() => {
@@ -506,13 +511,35 @@ export function PlaybackTimeline({ pb, embedded = false }: { pb: PlaybackState; 
                   );
                 })()}
 
-              {/* Hover Scrubber Preview Tooltip */}
+              {/* Hover Scrubber Preview Tooltip + Live Video Frame Thumbnail */}
               {hoverScrubber && (
                 <>
                   <div
                     className="absolute top-0 bottom-0 w-px bg-white/80 pointer-events-none z-35"
                     style={{ left: `${hoverScrubber.pct * 100}%` }}
                   />
+                  {hoverScrubber.hasRecording && hoverThumb.url && (
+                    <div
+                      className="pointer-events-none absolute bottom-full mb-2.5 z-50 -translate-x-1/2 overflow-hidden rounded-xl border border-white/20 bg-slate-950/95 shadow-2xl shadow-black/90"
+                      style={{
+                        left: `${Math.max(8, Math.min(92, hoverScrubber.pct * 100))}%`,
+                      }}
+                    >
+                      <div className="relative h-[86px] w-[152px] bg-black">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={hoverThumb.url}
+                          alt=""
+                          className="h-full w-full object-cover"
+                        />
+                        {hoverScrubber.clipName && (
+                          <span className="absolute bottom-1 left-1 max-w-[140px] truncate rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                            {hoverScrubber.clipName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <div
                     className="absolute top-1 pointer-events-none z-40 -translate-x-1/2 rounded-md bg-slate-950/95 border border-slate-700 px-2 py-0.5 text-[11px] text-white shadow-xl whitespace-nowrap flex items-center gap-1.5"
                     style={{

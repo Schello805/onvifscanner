@@ -70,19 +70,33 @@ export function usePlaybackPage() {
     hasRecording: boolean;
     hasMotion: boolean;
     clipName?: string;
+    clipId?: string;
+    offsetSec?: number;
   } | null>(null);
 
   // Active Video Player Modal State
   const [sharingClip, setSharingClip] = useState(false);
 
-  const handleShareClip = async (clipId: string) => {
+  const handleShareClip = async (
+    clipId: string,
+    range?: { startSec: number; endSec: number }
+  ) => {
     setSharingClip(true);
-    toast.info("Exportiere Clip mit Zeitstempel...");
+    toast.info(
+      range
+        ? "Exportiere Video-Ausschnitt zum Teilen…"
+        : "Exportiere Clip mit Zeitstempel..."
+    );
     try {
       const res = await fetch("/api/nvr/recordings/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clipId, overlay: true, shareHours: 48 }),
+        body: JSON.stringify({
+          clipId,
+          overlay: !range,
+          shareHours: 48,
+          ...(range ? { startSec: range.startSec, endSec: range.endSec } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.shareUrl) {
@@ -107,6 +121,7 @@ export function usePlaybackPage() {
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [smartSpeed, setSmartSpeed] = useState<boolean>(false);
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
   const [autoPlayNext, setAutoPlayNext] = useState(true);
   const [videoDuration, setVideoDuration] = useState<number>(0);
@@ -999,11 +1014,24 @@ export function usePlaybackPage() {
 
   const setSpeed = (rate: number) => {
     const speed = Number.isFinite(rate) ? Math.min(2, Math.max(0.5, rate)) : 1;
+    setSmartSpeed(false);
     setPlaybackRate(speed);
     if (videoRef.current) {
       videoRef.current.playbackRate = speed;
     }
   };
+
+  const toggleSmartSpeed = useCallback(() => {
+    setSmartSpeed((prev) => {
+      const next = !prev;
+      if (next) {
+        setAutoPlayNext(true);
+      } else if (videoRef.current) {
+        videoRef.current.playbackRate = playbackRate;
+      }
+      return next;
+    });
+  }, [playbackRate]);
 
   // Timeline Zoom & Pan Handlers
   const getNowMinutes = () => {
@@ -1527,6 +1555,9 @@ export function usePlaybackPage() {
     setIsMuted,
     playbackRate,
     setPlaybackRate,
+    smartSpeed,
+    setSmartSpeed,
+    toggleSmartSpeed,
     playerFullscreen,
     setPlayerFullscreen,
     autoPlayNext,

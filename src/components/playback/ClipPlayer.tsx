@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BufferedRecordingVideo } from "./BufferedRecordingVideo";
 import { PlaybackScrubber } from "./PlaybackScrubber";
+import { useScrubThumbnail } from "./useScrubThumbnail";
 import {
   Calendar,
   Film,
@@ -10,6 +11,8 @@ import {
   Pause,
   Download,
   Share2,
+  Scissors,
+  Zap,
   Trash2,
   RefreshCw,
   Maximize2,
@@ -196,6 +199,9 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
   const startupClipRef = useRef<string | undefined>(undefined);
   const [bufferedRanges, setBufferedRanges] = useState<Array<{ start: number; end: number }>>([]);
   const [hasVideoFrame, setHasVideoFrame] = useState(false);
+  const [clipHover, setClipHover] = useState<{ sec: number; ratio: number } | null>(null);
+  const [trimOpen, setTrimOpen] = useState(false);
+  const [trimRange, setTrimRange] = useState<{ start: number; end: number }>({ start: 0, end: 30 });
 
   const updateBufferedRanges = (video: HTMLVideoElement) => {
     setBufferedRanges(
@@ -222,6 +228,9 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
     isMuted,
     setIsMuted,
     playbackRate,
+    smartSpeed,
+    toggleSmartSpeed,
+    activeClipMotionEvents,
     playerFullscreen,
     autoPlayNext,
     videoDuration,
@@ -265,7 +274,14 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
   useEffect(() => {
     setBufferedRanges([]);
     setHasVideoFrame(false);
+    setClipHover(null);
+    setTrimOpen(false);
   }, [pb.activeClip?.id]);
+
+  const clipHoverThumb = useScrubThumbnail(
+    activeClip?.id,
+    clipHover ? clipHover.sec : undefined
+  );
 
   const activeIds = useMemo(
     () =>
@@ -306,6 +322,30 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
 
   const effectiveDuration = Math.max(1, clipDur, currentPlaybackSec);
   const effectiveCurrentTime = Math.min(effectiveDuration, currentPlaybackSec);
+
+  const isInsideMotionWindow = useMemo(() => {
+    if (!smartSpeed || !activeClipMotionEvents.length) return false;
+    return activeClipMotionEvents.some(
+      (ev) => effectiveCurrentTime >= ev.offsetSec - 5 && effectiveCurrentTime <= ev.offsetSec + 12
+    );
+  }, [smartSpeed, activeClipMotionEvents, effectiveCurrentTime]);
+
+  const effectivePlaybackRate = smartSpeed
+    ? isInsideMotionWindow
+      ? 1
+      : 4
+    : playbackRate;
+
+  // Auto-stop at trimEnd when user previews a trimmed selection
+  const trimPreviewActiveRef = useRef(false);
+  useEffect(() => {
+    if (trimPreviewActiveRef.current && effectiveCurrentTime >= trimRange.end) {
+      trimPreviewActiveRef.current = false;
+      pb.playbackIntentRef.current = false;
+      videoRef.current?.pause();
+      setIsPlaying(false);
+    }
+  }, [effectiveCurrentTime, trimRange.end, pb.playbackIntentRef, videoRef, setIsPlaying]);
   const recordingMoment = activeClip
     ? recordingPlaybackMoment(activeClip, effectiveCurrentTime)
     : null;
@@ -359,7 +399,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                   nextSource={pb.nextPlaybackUrl}
                   attempt={playbackAttempt}
                   startPosition={pendingSeekRef.current ?? videoCurrentTime ?? 0}
-                  rate={playbackRate}
+                  rate={effectivePlaybackRate}
                   playRequested={pb.playbackIntentRef.current}
                   scrubbing={pb.isScrubbing}
                   onRecoveryStart={(position) => {
@@ -442,7 +482,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                       });
                   }}
                   onLoadedMetadata={(e) => {
-                    e.currentTarget.playbackRate = playbackRate;
+                    e.currentTarget.playbackRate = effectivePlaybackRate;
                     if (pendingSeekRef.current !== null) {
                       const target = pendingSeekRef.current;
                       pendingSeekRef.current = null;
@@ -496,10 +536,23 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                     <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
                   )}
                   <span>{activeClip.cameraName}</span>
-                  {playbackRate !== 1 && (
-                    <span className="rounded bg-amber-500 px-1.5 py-0.2 font-mono text-[11px] font-bold text-slate-950">
-                      {playbackRate}x
+                  {smartSpeed ? (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                        isInsideMotionWindow
+                          ? "bg-emerald-500 text-slate-950"
+                          : "bg-cyan-400 text-slate-950"
+                      }`}
+                    >
+                      <Zap className="h-2.5 w-2.5 fill-current" />
+                      {isInsideMotionWindow ? "Bewegung · 1×" : "Leerlauf · 4×"}
                     </span>
+                  ) : (
+                    playbackRate !== 1 && (
+                      <span className="rounded bg-amber-500 px-1.5 py-0.2 font-mono text-[11px] font-bold text-slate-950">
+                        {playbackRate}x
+                      </span>
+                    )
                   )}
                   {playerPreparing && !playerError && !playerNeedsStart && (
                     <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-400 ml-1" />
@@ -657,7 +710,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                 selectedDate={selectedDate}
                 masterDaySec={masterDaySec}
                 isPlaying={isPlaying}
-                playbackRate={playbackRate}
+                playbackRate={effectivePlaybackRate}
                 isScrubbing={pb.isScrubbing}
                 onFocusSingle={() => selectSingleCamera(cam.id)}
                 onRemove={() => toggleCameraSelection(cam.id)}
@@ -682,9 +735,37 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                 : "relative"
             }`}
           >
-            {/* In-Clip Interactive Scrubber Track */}
+            {/* In-Clip Interactive Scrubber Track + Live Hover Thumbnail + Trim Markers */}
             {effectiveDuration > 0 && (
-              <div className="border-t border-slate-800/80 px-3 pt-2 pb-1.5 bg-slate-950">
+              <div className="relative border-t border-slate-800/80 px-3 pt-2 pb-1.5 bg-slate-950">
+                {clipHover && (
+                  <div
+                    className="pointer-events-none absolute bottom-full mb-2 z-50 -translate-x-1/2 flex flex-col items-center"
+                    style={{
+                      left: `${Math.max(8, Math.min(92, clipHover.ratio * 100))}%`,
+                    }}
+                  >
+                    {clipHoverThumb.url && (
+                      <div className="mb-1 overflow-hidden rounded-xl border border-white/20 bg-black shadow-2xl">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={clipHoverThumb.url}
+                          alt=""
+                          className="h-[84px] w-[148px] object-cover"
+                        />
+                      </div>
+                    )}
+                    <span className="rounded-md border border-slate-700 bg-slate-950/95 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300 shadow-lg">
+                      {(() => {
+                        const m = recordingPlaybackMoment(activeClip, clipHover.sec);
+                        return m
+                          ? `${recordingClockFormatter.format(m)} Uhr`
+                          : formatSeconds(clipHover.sec);
+                      })()}
+                    </span>
+                  </div>
+                )}
+
                 <PlaybackScrubber
                   label="Position im Clip"
                   max={effectiveDuration}
@@ -694,6 +775,10 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                     return moment
                       ? `${recordingClockFormatter.format(moment)} Uhr · ${formatSeconds(position)} im Clip`
                       : formatSeconds(position);
+                  }}
+                  onPreview={(pos, ratio) => {
+                    if (pos === null) setClipHover(null);
+                    else setClipHover({ sec: pos, ratio });
                   }}
                   onSeek={seekToOffset}
                   onScrubStart={pb.beginScrubbing}
@@ -712,6 +797,32 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                           }}
                         />
                       ))}
+                      {trimOpen && trimRange.end > trimRange.start && (
+                        <div
+                          className="absolute inset-y-0 bg-cyan-400/30 border-x-2 border-cyan-300 pointer-events-none z-10"
+                          style={{
+                            left: `${Math.max(0, Math.min(100, (trimRange.start / effectiveDuration) * 100))}%`,
+                            width: `${Math.max(
+                              0.5,
+                              Math.min(
+                                100,
+                                ((Math.min(effectiveDuration, trimRange.end) - trimRange.start) /
+                                  effectiveDuration) *
+                                  100
+                              )
+                            )}%`,
+                          }}
+                        />
+                      )}
+                      {activeClipMotionEvents.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="absolute inset-y-0 w-1 bg-rose-500/85 pointer-events-none z-15"
+                          style={{
+                            left: `${Math.max(0, Math.min(99.5, (ev.offsetSec / effectiveDuration) * 100))}%`,
+                          }}
+                        />
+                      ))}
                       <div
                         className="absolute top-0 bottom-0 left-0 bg-amber-500/45 border-r-2 border-amber-400 pointer-events-none"
                         style={{ width: `${Math.min(100, (position / effectiveDuration) * 100)}%` }}
@@ -725,6 +836,102 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                     </>
                   )}
                 </PlaybackScrubber>
+              </div>
+            )}
+
+            {/* Von–Bis Clip-Zuschnitt (Lossless MP4 Trim & Share) */}
+            {trimOpen && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-cyan-500/25 bg-cyan-950/25 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 font-semibold text-cyan-300 mr-1">
+                    <Scissors className="h-3.5 w-3.5" />
+                    <span>Zuschnitt:</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const start = Math.max(0, Math.floor(effectiveCurrentTime * 10) / 10);
+                      setTrimRange((prev) => ({
+                        start,
+                        end: prev.end > start + 1 ? prev.end : Math.min(effectiveDuration, start + 25),
+                      }));
+                    }}
+                    className="rounded-md border border-cyan-400/40 bg-slate-900 px-2 py-1 font-mono text-[11px] font-semibold text-cyan-200 hover:bg-slate-800 transition"
+                    title="Aktuelle Videoposition als Startpunkt übernehmen"
+                  >
+                    [ Start: {formatSeconds(trimRange.start)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const end = Math.min(
+                        effectiveDuration,
+                        Math.max(trimRange.start + 1, Math.ceil(effectiveCurrentTime * 10) / 10)
+                      );
+                      setTrimRange((prev) => ({ ...prev, end }));
+                    }}
+                    className="rounded-md border border-cyan-400/40 bg-slate-900 px-2 py-1 font-mono text-[11px] font-semibold text-cyan-200 hover:bg-slate-800 transition"
+                    title="Aktuelle Videoposition als Endpunkt übernehmen"
+                  >
+                    Ende: {formatSeconds(trimRange.end)} ]
+                  </button>
+                  <span className="font-mono text-[11px] text-slate-400">
+                    ({formatSeconds(Math.max(0, trimRange.end - trimRange.start))})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      trimPreviewActiveRef.current = true;
+                      seekToOffset(trimRange.start);
+                      pb.playbackIntentRef.current = true;
+                      setIsPlaying(true);
+                      void videoRef.current?.play().catch(() => undefined);
+                    }}
+                    className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 transition"
+                    title="Gewählten Ausschnitt Probe abspielen"
+                  >
+                    ▶ Vorschau
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <a
+                    href={`/api/nvr/recordings/export?clipId=${encodeURIComponent(
+                      activeClip.id
+                    )}&startSec=${trimRange.start.toFixed(1)}&endSec=${trimRange.end.toFixed(1)}`}
+                    className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-cyan-400 transition shadow-sm"
+                    title="Gewählten Ausschnitt verlustfrei als MP4 herunterladen"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>MP4 speichern</span>
+                  </a>
+                  <button
+                    type="button"
+                    disabled={sharingClip}
+                    onClick={() =>
+                      void handleShareClip(activeClip.id, {
+                        startSec: trimRange.start,
+                        endSec: trimRange.end,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 transition disabled:opacity-50"
+                    title="48h-Teilen-Link nur für diesen Ausschnitt erstellen"
+                  >
+                    <Share2 className="h-3 w-3" />
+                    <span>Teilen</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      trimPreviewActiveRef.current = false;
+                      setTrimOpen(false);
+                    }}
+                    className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                    title="Zuschnitt schließen"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -846,7 +1053,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
 
               {/* Right: Speed Selector & Utility Actions */}
               <div className="flex items-center gap-1.5">
-                {/* Speed Selector (0.5x to 2x) */}
+                {/* Speed Selector (0.5x to 2x) + Smart Speed Idle Skipper */}
                 <div className="flex items-center rounded-lg border border-slate-800 bg-slate-950 p-0.5">
                   <Gauge className="h-3.5 w-3.5 text-slate-400 ml-1.5 mr-1 hidden sm:inline" />
                   {[0.5, 1, 1.5, 2].map((rate) => (
@@ -855,7 +1062,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                       type="button"
                       onClick={() => setSpeed(rate)}
                       className={`rounded px-2 py-1 font-mono text-[11px] transition-all ${
-                        playbackRate === rate
+                        !smartSpeed && playbackRate === rate
                           ? "bg-amber-500 text-slate-950 font-bold shadow-sm"
                           : "text-slate-400 hover:text-white"
                       }`}
@@ -864,7 +1071,48 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                       {rate}x
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={toggleSmartSpeed}
+                    className={`ml-0.5 inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold transition-all ${
+                      smartSpeed
+                        ? "bg-cyan-400 text-slate-950 font-bold shadow-sm"
+                        : "text-cyan-300 hover:bg-slate-800 hover:text-white"
+                    }`}
+                    title="Smart Speed: Ruhige Phasen ohne Bewegung automatisch schnell vorspulen und vor Ereignissen auf 1× abbremsen"
+                  >
+                    <Zap className="h-3 w-3 fill-current" />
+                    <span>Smart</span>
+                  </button>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrimOpen((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        const start = Math.max(0, Math.floor(Math.max(0, effectiveCurrentTime - 5)));
+                        const end = Math.min(
+                          effectiveDuration,
+                          Math.max(start + 5, Math.ceil(effectiveCurrentTime + 20))
+                        );
+                        setTrimRange({ start, end });
+                      } else {
+                        trimPreviewActiveRef.current = false;
+                      }
+                      return next;
+                    });
+                  }}
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                    trimOpen
+                      ? "border-cyan-400 bg-cyan-500/25 text-cyan-200"
+                      : "border-slate-800 bg-slate-950 text-cyan-300 hover:bg-slate-800 hover:text-white"
+                  }`}
+                  title="Clip zuschneiden (Von–Bis als MP4 speichern oder teilen)"
+                >
+                  <Scissors className="h-3.5 w-3.5" />
+                </button>
 
                 <a
                   href={activeClip.downloadUrl}

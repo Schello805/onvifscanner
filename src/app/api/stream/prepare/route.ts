@@ -11,28 +11,132 @@ export const dynamic = "force-dynamic";
 
 const MEDIA_MTX_API = process.env.MEDIAMTX_API_URL ?? "http://127.0.0.1:9997";
 const execFileAsync = promisify(execFile);
-const codecCache = new Map<string, { codec: string | null; expiresAt: number }>();
 
-async function probeVideoCodec(source: string): Promise<string | null> {
+type ProbeInfo = {
+  reachable: boolean;
+  codec: string | null;
+  expiresAt: number;
+};
+
+const codecCache = new Map<string, ProbeInfo>();
+
+async function probeVideoCodec(source: string, timeoutMs = 6_000): Promise<ProbeInfo> {
   const cached = codecCache.get(source);
-  if (cached && cached.expiresAt > Date.now()) return cached.codec;
+  if (cached && cached.expiresAt > Date.now()) return cached;
 
   let codec: string | null = null;
+  let reachable = false;
   try {
-    const result = await execFileAsync("ffprobe", [
-      "-v", "error",
-      "-rtsp_transport", "tcp",
-      "-rw_timeout", "5000000",
-      "-select_streams", "v:0",
-      "-show_entries", "stream=codec_name",
-      "-of", "default=noprint_wrappers=1:nokey=1",
-      source,
-    ], { timeout: 7_000, maxBuffer: 64 * 1024 });
-    codec = String(result.stdout || "").trim().toLowerCase() || null;
-  } catch {}
+    const rwTimeoutUs = String(Math.max(2_000_000, (timeoutMs - 500) * 1000));
+    const result = await execFileAsync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-rtsp_transport",
+        "tcp",
+        "-rw_timeout",
+        rwTimeoutUs,
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=codec_name",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        source,
+      ],
+      { timeout: timeoutMs, maxBuffer: 64 * 1024 }
+    );
+    codec = String(result.stdout || "").trim().split(/\s+/)[0]?.toLowerCase() || null;
+    reachable = Boolean(codec);
+  } catch {
+    reachable = false;
+  }
 
-  codecCache.set(source, { codec, expiresAt: Date.now() + 30 * 60_000 });
-  return codec;
+  const entry: ProbeInfo = {
+    reachable,
+    codec,
+    expiresAt: Date.now() + (reachable ? 30 * 60_000 : 10 * 60_000),
+  };
+  if (codecCache.size > 500) codecCache.clear();
+  codecCache.set(source, entry);
+  return entry;
+}
+
+function isLikelySubStreamUri(uri: string, storedIndex: number): boolean {
+  const lower = uri.toLowerCase();
+  if (
+    lower.includes("subtype=1") ||
+    lower.includes("/channels/102") ||
+    lower.includes("/channels/2") ||
+    lower.includes("/102") ||
+    lower.includes("stream2") ||
+    lower.includes("stream=1") ||
+    lower.includes("_sub") ||
+    lower.includes("/sub") ||
+    lower.includes("/video2") ||
+    lower.includes("/s2/live") ||
+    lower.includes("/live/ch1") ||
+    lower.includes("ch0_1.264")
+  ) {
+    return true;
+  }
+  return storedIndex > 0;
+}
+
+/**
+ * Synthesizes vendor-specific RTSP substream URLs when only a single mainstream URL is saved on the camera.
+ * Enables low-bandwidth mobile/grid sub-streaming AND rescues 4K H.265 cameras whose substream is H.264.
+ */
+function deriveVendorSubstreams(storedUris: string[]): string[] {
+  const existing = new Set(storedUris.map((u) => u.trim()));
+  const derived: string[] = [];
+  const add = (candidate: string) => {
+    const trimmed = candidate.trim();
+    if (trimmed && !existing.has(trimmed) && !derived.includes(trimmed)) {
+      derived.push(trimmed);
+    }
+  };
+
+  for (const uri of storedUris) {
+    // Hikvision / Safire / Annke
+    if (/\/Streaming\/Channels\/101\b/i.test(uri)) {
+      add(uri.replace(/\/Streaming\/Channels\/101\b/i, "/Streaming/Channels/102"));
+    }
+    if (/\/h26[45]\/ch1\/main\/av_stream/i.test(uri)) {
+      add(uri.replace(/\/h26[45]\/ch1\/main\/av_stream/i, "/h264/ch1/sub/av_stream"));
+    }
+    // Dahua / Imou / Amcrest
+    if (/subtype=0\b/i.test(uri)) {
+      add(uri.replace(/subtype=0\b/i, "subtype=1"));
+    }
+    // Tapo / TP-Link / Generic ONVIF
+    if (/\/stream1\b/i.test(uri)) {
+      add(uri.replace(/\/stream1\b/i, "/stream2"));
+    }
+    // Reolink (including 4K H.265 main -> H.264 sub!)
+    if (/h26[45]Preview_01_main/i.test(uri)) {
+      add(uri.replace(/h26[45]Preview_01_main/i, "h264Preview_01_sub"));
+    }
+    // Xiongmai / Besder (.sdp)
+    if (/stream=0\.sdp/i.test(uri)) {
+      add(uri.replace(/stream=0\.sdp/i, "stream=1.sdp"));
+    } else if (/([?&])stream=0\b/i.test(uri)) {
+      add(uri.replace(/([?&])stream=0\b/i, "$1stream=1"));
+    }
+    // HiSilicon / SONOFF / Generic ch0
+    if (/\/live\/ch0\b/i.test(uri)) {
+      add(uri.replace(/\/live\/ch0\b/i, "/live/ch1"));
+    }
+    if (/ch0_0\.264/i.test(uri)) {
+      add(uri.replace(/ch0_0\.264/i, "ch0_1.264"));
+    }
+    if (/\/11$/i.test(uri)) {
+      add(uri.replace(/\/11$/i, "/12"));
+    }
+  }
+
+  return derived.slice(0, 3);
 }
 
 export async function POST(request: Request) {
@@ -51,55 +155,63 @@ export async function POST(request: Request) {
     } catch {
       streamUris = [];
     }
-    const rtspCandidates = Array.isArray(streamUris)
-      ? streamUris.filter(
-          (value): value is string =>
-            typeof value === "string" && /^rtsps?:\/\//i.test(value.trim())
-        )
+    const storedCandidates = Array.isArray(streamUris)
+      ? streamUris
+          .map((v) => (typeof v === "string" ? v.trim() : ""))
+          .filter((value) => /^rtsps?:\/\//i.test(value))
       : [];
-    if (!rtspCandidates.length) {
-      return NextResponse.json({ error: "Für diese Kamera ist keine RTSP-Stream-URL gespeichert." }, { status: 400 });
+    if (!storedCandidates.length) {
+      return NextResponse.json(
+        { error: "Für diese Kamera ist keine RTSP-Stream-URL gespeichert." },
+        { status: 400 }
+      );
     }
 
-    const isLikelySubStream = (uri: string, index: number) => {
-      const lower = uri.toLowerCase();
-      if (
-        lower.includes("subtype=1") ||
-        lower.includes("/102") ||
-        lower.includes("stream2") ||
-        lower.includes("stream=1") ||
-        lower.includes("_sub") ||
-        lower.includes("/sub") ||
-        lower.includes("/video2") ||
-        lower.includes("/s2/live")
-      ) {
-        return true;
-      }
-      return index > 0;
+    const storedHasSub = storedCandidates.some((u, idx) => isLikelySubStreamUri(u, idx));
+    const synthesizedSubs = storedHasSub ? [] : deriveVendorSubstreams(storedCandidates);
+
+    type CandidateItem = {
+      uri: string;
+      isSub: boolean;
+      synthesized: boolean;
+      order: number;
     };
 
-    const orderedCandidates = [...rtspCandidates].sort((a, b) => {
-      const idxA = rtspCandidates.indexOf(a);
-      const idxB = rtspCandidates.indexOf(b);
-      const subA = isLikelySubStream(a, idxA) ? 1 : 0;
-      const subB = isLikelySubStream(b, idxB) ? 1 : 0;
+    const candidatePool: CandidateItem[] = [
+      ...storedCandidates.map((uri, idx) => ({
+        uri,
+        isSub: isLikelySubStreamUri(uri, idx),
+        synthesized: false,
+        order: idx,
+      })),
+      ...synthesizedSubs.map((uri, idx) => ({
+        uri,
+        isSub: true,
+        synthesized: true,
+        order: storedCandidates.length + idx,
+      })),
+    ];
+
+    const orderedCandidates = [...candidatePool].sort((a, b) => {
+      const subA = a.isSub ? 1 : 0;
+      const subB = b.isSub ? 1 : 0;
       if (preferredQuality === "sub" && subA !== subB) return subB - subA;
       if (preferredQuality === "main" && subA !== subB) return subA - subB;
-      return idxA - idxB;
+      if (a.synthesized !== b.synthesized) return a.synthesized ? 1 : -1;
+      return a.order - b.order;
     });
 
     const allowPublic = (process.env.ALLOW_PUBLIC_SCAN ?? "false") === "true";
     let chosenSource: URL | null = null;
-    let chosenUri = "";
+    let chosenItem: CandidateItem | null = null;
     let chosenCodec: string | null = null;
-    let chosenIsSub = false;
     let unsupportedCodecSeen: string | null = null;
 
     const plainPassword = decryptSecret(camera.password);
-    for (const candidate of orderedCandidates) {
+    for (const item of orderedCandidates) {
       let parsed: URL;
       try {
-        parsed = new URL(candidate);
+        parsed = new URL(item.uri);
       } catch {
         continue;
       }
@@ -111,20 +223,22 @@ export async function POST(request: Request) {
         parsed.password = plainPassword;
       }
 
-      const codec = await probeVideoCodec(parsed.toString());
-      if (codec && !["h264", "vp8", "vp9", "av1"].includes(codec)) {
-        unsupportedCodecSeen = codec;
+      const probe = await probeVideoCodec(parsed.toString(), item.synthesized ? 3_200 : 6_500);
+      if (item.synthesized && !probe.reachable) {
+        continue;
+      }
+      if (probe.codec && !["h264", "vp8", "vp9", "av1"].includes(probe.codec)) {
+        unsupportedCodecSeen = probe.codec;
         continue;
       }
 
       chosenSource = parsed;
-      chosenUri = candidate;
-      chosenCodec = codec;
-      chosenIsSub = isLikelySubStream(candidate, rtspCandidates.indexOf(candidate));
+      chosenItem = item;
+      chosenCodec = probe.codec;
       break;
     }
 
-    if (!chosenSource) {
+    if (!chosenSource || !chosenItem) {
       if (unsupportedCodecSeen) {
         const codecLabel =
           unsupportedCodecSeen === "hevc" || unsupportedCodecSeen === "h265"
@@ -143,10 +257,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Die gespeicherte Stream-URL ist ungültig." }, { status: 400 });
     }
 
-    const pathName = chosenIsSub && rtspCandidates.length > 1 ? `${camera.id}_sub` : `${camera.id}_live`;
+    const chosenIsSub = chosenItem.isSub && candidatePool.length > 1;
+    const pathName = chosenIsSub ? `${camera.id}_sub` : `${camera.id}_live`;
     const encodedPath = encodeURIComponent(pathName);
     const config = {
-      ...mediaSourceConfig({ camera, uri: chosenUri, source: chosenSource.toString() }),
+      ...mediaSourceConfig({ camera, uri: chosenItem.uri, source: chosenSource.toString() }),
     };
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4000);
@@ -154,7 +269,7 @@ export async function POST(request: Request) {
     try {
       const existing = await fetch(`${MEDIA_MTX_API}/v3/config/paths/get/${encodedPath}`, {
         cache: "no-store",
-        signal: controller.signal
+        signal: controller.signal,
       });
       const endpoint = existing.ok
         ? `${MEDIA_MTX_API}/v3/config/paths/patch/${encodedPath}`
@@ -163,16 +278,19 @@ export async function POST(request: Request) {
         method: existing.ok ? "PATCH" : "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(config),
-        signal: controller.signal
+        signal: controller.signal,
       });
       if (!response.ok) {
         const detail = (await response.text()).slice(0, 300);
         throw new Error(`MediaMTX HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
       }
     } catch (error) {
-      const detail = error instanceof Error && error.name === "AbortError"
-        ? "Zeitüberschreitung"
-        : error instanceof Error ? error.message : "unbekannter Fehler";
+      const detail =
+        error instanceof Error && error.name === "AbortError"
+          ? "Zeitüberschreitung"
+          : error instanceof Error
+          ? error.message
+          : "unbekannter Fehler";
       return NextResponse.json(
         { error: `Live-Streaming-Dienst ist nicht erreichbar (${detail}).` },
         { status: 503 }
@@ -186,7 +304,7 @@ export async function POST(request: Request) {
       codec: chosenCodec,
       quality: chosenIsSub ? "sub" : "main",
       whepUrl: `/api/webrtc/${encodeURIComponent(pathName)}/whep`,
-      playbackUrl: `/api/webrtc/${encodeURIComponent(pathName)}/?controls=false&muted=true&autoplay=true&playsInline=true`
+      playbackUrl: `/api/webrtc/${encodeURIComponent(pathName)}/?controls=false&muted=true&autoplay=true&playsInline=true`,
     });
   } catch (error) {
     return NextResponse.json(

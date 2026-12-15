@@ -7,6 +7,7 @@ import { loadWallData, saveWallData, type MotionRegion, type WallCamera } from "
 import { useToast } from "@/components/ToastProvider";
 import { WebRtcPlayer } from "@/components/WebRtcPlayer";
 import { PtzControlPad } from "@/components/camera/PtzControlPad";
+import { TalkbackButton } from "@/components/camera/TalkbackButton";
 import { CameraEditModal, type CameraEditDraft } from "@/components/camera/CameraEditModal";
 import { SnapshotLightboxModal } from "@/components/SnapshotLightboxModal";
 import { Pencil, Film, Trash2, Square, CircleDot, X, Maximize2, Image as ImageIcon, Play } from "lucide-react";
@@ -1666,7 +1667,7 @@ export default function CameraWallPage() {
                 >
                   {expandedCameraId === camera.id ? (
                     <>
-                    <div className="fixed right-[max(8px,env(safe-area-inset-right))] top-[max(8px,env(safe-area-inset-top))] z-[100000] flex items-center gap-2">
+                    <div className="fixed right-[max(8px,env(safe-area-inset-right))] top-[max(8px,env(safe-area-inset-top))] z-[100000] flex items-center gap-1.5 sm:gap-2">
                       <button
                         type="button"
                         disabled={liveLoading.has(camera.id)}
@@ -1682,8 +1683,51 @@ export default function CameraWallPage() {
                         aria-label={isLive ? "Live-Stream beenden" : "Live-Stream starten"}
                       >
                         <span>{liveLoading.has(camera.id) ? "…" : isLive ? "■" : "▶"}</span>
-                        <span>{liveLoading.has(camera.id) ? "Laden" : isLive ? "Live" : "Live"}</span>
+                        <span>{liveLoading.has(camera.id) ? "Laden" : "Live"}</span>
                       </button>
+                      {isLive && (
+                        <button
+                          type="button"
+                          disabled={liveLoading.has(camera.id)}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            const nextQuality = liveQualities[camera.id] === "sub" ? "main" : "sub";
+                            setLiveLoading((prev) => new Set(prev).add(camera.id));
+                            void prepareLiveStream(camera.id, nextQuality)
+                              .then((res) => {
+                                const actual = res.quality ?? nextQuality;
+                                if (actual !== nextQuality) {
+                                  toast.info("Für diese Kamera steht nur ein einzelnes Live-Profil zur Verfügung.");
+                                } else {
+                                  toast.success(actual === "main" ? "Auf HD-Hauptstream gewechselt." : "Auf datensparenden SD-Substream gewechselt.");
+                                }
+                              })
+                              .catch((err) => toast.error(err instanceof Error ? err.message : "Qualitätswechsel fehlgeschlagen."))
+                              .finally(() => {
+                                setLiveLoading((prev) => {
+                                  const copy = new Set(prev);
+                                  copy.delete(camera.id);
+                                  return copy;
+                                });
+                              });
+                          }}
+                          className={`flex h-11 min-w-11 touch-manipulation items-center justify-center rounded-lg px-2.5 font-mono text-xs font-bold shadow-lg backdrop-blur-md transition-colors disabled:opacity-60 ${
+                            liveQualities[camera.id] === "sub"
+                              ? "bg-amber-500/85 text-slate-950 active:bg-amber-400"
+                              : "bg-emerald-600/90 text-white active:bg-emerald-500"
+                          }`}
+                          title={
+                            liveQualities[camera.id] === "sub"
+                              ? "Datenspar-Substream aktiv (antippen für volle HD-Auflösung)"
+                              : "HD-Hauptstream aktiv (antippen für datensparenden Substream)"
+                          }
+                          aria-label="Stream-Qualität umschalten"
+                        >
+                          {liveQualities[camera.id] === "sub" ? "SD" : "HD"}
+                        </button>
+                      )}
+                      <TalkbackButton cameraId={camera.id} cameraName={camera.name} />
                       <button
                         type="button"
                         onClick={(event) => {
@@ -1694,7 +1738,7 @@ export default function CameraWallPage() {
                         className={`flex h-11 min-w-11 touch-manipulation items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition-colors ${
                           ptzPadOpen ? "bg-emerald-600/90 active:bg-emerald-500" : "bg-black/65 active:bg-black/90"
                         }`}
-                        title="PTZ-Kamerasteuerung (Schwenken/Neigen/Zoomen)"
+                        title="PTZ-Kamerasteuerung & gespeicherte Positionen"
                         aria-label="PTZ-Kamerasteuerung"
                       >
                         <span>✥</span>
@@ -1751,6 +1795,11 @@ export default function CameraWallPage() {
                       isBusy={ptzBusy}
                       cameraId={camera.id}
                       onSendCommand={sendPtzCommand}
+                      onPresetActivated={() => {
+                        if (!liveCamerasRef.current.has(camera.id)) {
+                          window.setTimeout(() => void loadCamera(camera, true, true), 1800);
+                        }
+                      }}
                     />
                     </>
                   ) : null}
@@ -1847,7 +1896,14 @@ export default function CameraWallPage() {
                         </span>
                       )}
                       {isOffline ? <span className="shrink-0 rounded bg-red-500 px-1 text-[9px] uppercase tracking-wider font-bold leading-tight">Offline</span> : null}
-                      {isLive && !isOffline ? <span className="shrink-0 w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span> : null}
+                      {isLive && !isOffline ? (
+                        <span className="shrink-0 inline-flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span>
+                          <span className="font-mono text-[9px] font-bold text-sky-300">
+                            {liveQualities[camera.id] === "sub" ? "SD" : "HD"}
+                          </span>
+                        </span>
+                      ) : null}
                     </div>
                   )}
                 </div>
