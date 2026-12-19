@@ -1,10 +1,12 @@
 "use client";
 
+import Hls from "hls.js";
 import { useEffect, useRef, useState } from "react";
 import { Volume2, VolumeX } from "lucide-react";
 
 type WebRtcPlayerProps = {
   whepUrl?: string;
+  hlsUrl?: string;
   playbackUrl: string;
   title: string;
   className?: string;
@@ -17,6 +19,7 @@ type WebRtcPlayerProps = {
 
 export function WebRtcPlayer({
   whepUrl,
+  hlsUrl,
   playbackUrl,
   title,
   className,
@@ -27,8 +30,14 @@ export function WebRtcPlayer({
   objectFit,
 }: WebRtcPlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [useIframeFallback, setUseIframeFallback] = useState(!whepUrl);
+  const [transport, setTransport] = useState<"webrtc" | "hls" | "iframe">(() =>
+    whepUrl ? "webrtc" : hlsUrl ? "hls" : "iframe"
+  );
   const [isMuted, setIsMuted] = useState(true);
+
+  useEffect(() => {
+    setTransport(whepUrl ? "webrtc" : hlsUrl ? "hls" : "iframe");
+  }, [whepUrl, hlsUrl]);
 
   const toggleMute = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -38,14 +47,14 @@ export function WebRtcPlayer({
     setIsMuted(next);
   };
 
+  // Mode 1: WebRTC (WHEP) with automatic fallback to LL-HLS (fMP4) if blocked/failing
   useEffect(() => {
-    // Only use iframe fallback if whepUrl is missing or RTCPeerConnection is unsupported
+    if (transport !== "webrtc") return;
     if (!whepUrl || typeof window === "undefined" || !("RTCPeerConnection" in window)) {
-      setUseIframeFallback(true);
+      setTransport(hlsUrl ? "hls" : "iframe");
       return;
     }
 
-    setUseIframeFallback(false);
     let cancelled = false;
     let pc: RTCPeerConnection | null = null;
     let sessionUrl: string | null = null;
@@ -73,8 +82,12 @@ export function WebRtcPlayer({
       if (cancelled) return;
       cleanupCurrentPc();
       if (retryTimer) clearTimeout(retryTimer);
-      attemptCount++;
-      // Progressive backoff: 1s, 2s, 3s, capped at 5s
+      attemptCount += 1;
+      // After 2 failed WebRTC attempts (e.g. UDP blocked on 5G/firewall), switch to LL-HLS fMP4!
+      if (attemptCount >= 2 && hlsUrl) {
+        setTransport("hls");
+        return;
+      }
       const delay = Math.min(1000 * Math.min(attemptCount, 5), 5000);
       retryTimer = setTimeout(() => {
         if (!cancelled) void connectWhep();
@@ -101,7 +114,7 @@ export function WebRtcPlayer({
         peer.addTransceiver("audio", { direction: "recvonly" });
 
         peer.ontrack = (event) => {
-          attemptCount = 0; // Stream received successfully, reset backoff
+          attemptCount = 0;
           const videoEl = videoRef.current;
           if (!videoEl || !event.streams[0]) return;
           if (videoEl.srcObject !== event.streams[0]) {
@@ -199,13 +212,92 @@ export function WebRtcPlayer({
       if (retryTimer) clearTimeout(retryTimer);
       cleanupCurrentPc();
     };
-  }, [whepUrl, iceServers]);
+  }, [transport, whepUrl, hlsUrl, iceServers]);
+
+  // Mode 2: LL-HLS (fMP4) for native H.265/HEVC cameras & WebRTC fallback
+  useEffect(() => {
+    if (transport !== "hls" || !hlsUrl) return;
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    videoEl.srcObject = null;
+    let hls: Hls | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const startHls = () => {
+      if (cancelled || !videoRef.current) return;
+      if (hls) {
+        hls.destroy();
+        hls = null;
+      }
+      const video = videoRef.current;
+
+      // Native Apple HLS (iOS Safari / macOS Safari — supports native H.265 hardware decode!)
+      if (!Hls.isSupported() || (video.canPlayType("application/vnd.apple.mpegurl") && !whepUrl)) {
+        if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = hlsUrl;
+          video.play().catch(() => {});
+          return;
+        }
+      }
+
+      if (Hls.isSupported()) {
+        hls = new Hls({
+          lowLatencyMode: true,
+          liveSyncDurationCount: 2,
+          liveMaxLatencyDurationCount: 4,
+          maxBufferLength: 6,
+          maxMaxBufferLength: 12,
+          backBufferLength: 4,
+          startFragPrefetch: true,
+        });
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          video.play().catch(() => {});
+        });
+        hls.on(Hls.Events.ERROR, (_, data) => {
+          if (!data.fatal || cancelled) return;
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls?.recoverMediaError();
+            return;
+          }
+          if (retryTimer) clearTimeout(retryTimer);
+          retryTimer = setTimeout(() => {
+            if (!cancelled) startHls();
+          }, 2500);
+        });
+        hls.loadSource(hlsUrl);
+        hls.attachMedia(video);
+      } else {
+        setTransport("iframe");
+      }
+    };
+
+    startHls();
+
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      if (hls) {
+        hls.destroy();
+        hls = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.removeAttribute("src");
+        videoRef.current.load();
+      }
+    };
+  }, [transport, hlsUrl, whepUrl]);
 
   const fitClass = objectFit
-    ? (objectFit === "contain" ? "object-contain" : "object-cover")
-    : (className?.includes("object-contain") ? "object-contain" : "object-cover");
+    ? objectFit === "contain"
+      ? "object-contain"
+      : "object-cover"
+    : className?.includes("object-contain")
+    ? "object-contain"
+    : "object-cover";
 
-  if (useIframeFallback) {
+  if (transport === "iframe") {
     return (
       <iframe
         src={playbackUrl}
@@ -236,7 +328,11 @@ export function WebRtcPlayer({
           aria-label={isMuted ? "Ton einschalten" : "Ton stummschalten"}
           className={`absolute ${audioButtonClassName ?? "bottom-2.5 left-2.5"} z-20 p-2 rounded-full border border-white/20 bg-black/70 hover:bg-black/90 text-white shadow-lg backdrop-blur-md transition-all active:scale-95 cursor-pointer pointer-events-auto`}
         >
-          {isMuted ? <VolumeX className="w-4 h-4 text-slate-300" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+          {isMuted ? (
+            <VolumeX className="w-4 h-4 text-slate-300" />
+          ) : (
+            <Volume2 className="w-4 h-4 text-emerald-400" />
+          )}
         </button>
       )}
     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SnapshotLightboxModal } from "@/components/SnapshotLightboxModal";
 import { usePlaybackPage } from "@/components/playback/usePlaybackPage";
 import { SourceBar } from "@/components/playback/SourceBar";
@@ -8,7 +8,9 @@ import { DayCalendar } from "@/components/playback/DayCalendar";
 import { ClipPlayer } from "@/components/playback/ClipPlayer";
 import { PlaybackTimeline } from "@/components/playback/PlaybackTimeline";
 import { CameraPickerSheet } from "@/components/playback/CameraPickerSheet";
+import { TimelapseModal } from "@/components/playback/TimelapseModal";
 import { chronologicalCameraClips, recordingDayPosition } from "@/components/playback/playbackTiming";
+import { parseTimeToSeconds } from "@/components/playback/playbackUtils";
 
 /**
  * Wiedergabe: Nahtloses, platzsparendes NVR-Cockpit
@@ -36,6 +38,7 @@ export default function PlaybackPage() {
   const lastCameraRef = useRef<string>("");
   const videoCurrentTimeRef = useRef<number>(0);
   videoCurrentTimeRef.current = videoCurrentTime || 0;
+  const [timelapseOpen, setTimelapseOpen] = useState(false);
 
   // Beim Öffnen ohne Kamera-Parameter automatisch erste Kamera mit Aufnahmen vorwählen
   useEffect(() => {
@@ -64,6 +67,37 @@ export default function PlaybackPage() {
     lastCameraRef.current = selectedCameraId;
     const cam = cameras.find((c) => c.id === selectedCameraId);
     const configuredSegSec = (cam?.recordSegmentMinutes || 15) * 60;
+
+    // Deep-link from Home Events/Episodes strip (?cameraId=...&date=...&at=HH:mm:ss)
+    const deepLink = pb.initialDeepLinkRef.current;
+    if (
+      deepLink &&
+      !pb.deepLinkAppliedRef.current &&
+      deepLink.cameraId === selectedCameraId
+    ) {
+      pb.deepLinkAppliedRef.current = true;
+      const targetSec = Math.max(0, parseTimeToSeconds(deepLink.at) - 8);
+      const dateStr = deepLink.date || selectedDate || camClips[0].dateStr;
+      const matched = camClips.find((c) => {
+        const start = recordingDayPosition(c, dateStr);
+        const isBogus =
+          typeof c.durationSeconds === "number" &&
+          c.durationSeconds > 0 &&
+          c.durationSeconds < 10 &&
+          (c.sizeBytes || 0) > 2_000_000;
+        const dur =
+          typeof c.durationSeconds === "number" && c.durationSeconds > 0 && !isBogus
+            ? c.durationSeconds
+            : configuredSegSec;
+        return targetSec >= start - 5 && targetSec < start + dur;
+      });
+      if (matched) {
+        const start = recordingDayPosition(matched, dateStr);
+        openClipWithOffset(matched, Math.max(0, targetSec - start));
+        pb.zoomToWindow(60, Math.floor(targetSec / 60), "center");
+        return;
+      }
+    }
 
     if (activeClip && activeClip.cameraId !== selectedCameraId) {
       const dateStr = selectedDate || activeClip.dateStr;
@@ -103,11 +137,19 @@ export default function PlaybackPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-3">
-      <SourceBar pb={pb} />
+      <SourceBar pb={pb} onOpenTimelapse={() => setTimelapseOpen(true)} />
       <DayCalendar pb={pb} />
       <ClipPlayer pb={pb} />
       <PlaybackTimeline pb={pb} />
       <CameraPickerSheet pb={pb} />
+
+      <TimelapseModal
+        open={timelapseOpen}
+        onClose={() => setTimelapseOpen(false)}
+        cameras={cameras}
+        defaultCameraId={selectedCameraId}
+        defaultDate={selectedDate}
+      />
 
       {selectedSnapshot && (
         <SnapshotLightboxModal

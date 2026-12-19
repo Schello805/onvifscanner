@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Calendar, ChevronLeft, ChevronRight, Clock, Play, RefreshCw, Radio, Pencil, Grid2x2, Square } from "lucide-react";
+import { Calendar, ChevronLeft, ChevronRight, Clapperboard, Clock, Play, RefreshCw, Radio, Pencil, Grid2x2, Square } from "lucide-react";
 import { formatGermanDateLong, getTodayStr } from "./playbackUtils";
 import type { PlaybackState } from "./usePlaybackPage";
 
@@ -15,7 +15,13 @@ function shiftDay(date: string, offset: number): string {
  * Kompakte Cockpit-Steuerleiste:
  * Anklickbare Kamera-Buttons für 1 bis 4 Kameras gleichzeitig (Multi-View) + Datumsnavigation + Uhrzeit-Direktsprung.
  */
-export function SourceBar({ pb }: { pb: PlaybackState }) {
+export function SourceBar({
+  pb,
+  onOpenTimelapse,
+}: {
+  pb: PlaybackState;
+  onOpenTimelapse?: () => void;
+}) {
   const {
     cameras,
     selectedCamera,
@@ -220,6 +226,17 @@ export function SourceBar({ pb }: { pb: PlaybackState }) {
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-amber-400" : ""}`} />
             </button>
+            {onOpenTimelapse && (
+              <button
+                type="button"
+                onClick={onOpenTimelapse}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/15 px-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition"
+                title="Tages-Zeitraffer als MP4 erstellen"
+              >
+                <Clapperboard className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Zeitraffer</span>
+              </button>
+            )}
             <Link
               href="/recordings"
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20 transition"

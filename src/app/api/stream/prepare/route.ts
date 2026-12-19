@@ -205,6 +205,7 @@ export async function POST(request: Request) {
     let chosenSource: URL | null = null;
     let chosenItem: CandidateItem | null = null;
     let chosenCodec: string | null = null;
+    let hevcFallback: { source: URL; item: CandidateItem; codec: string } | null = null;
     let unsupportedCodecSeen: string | null = null;
 
     const plainPassword = decryptSecret(camera.password);
@@ -229,6 +230,9 @@ export async function POST(request: Request) {
       }
       if (probe.codec && !["h264", "vp8", "vp9", "av1"].includes(probe.codec)) {
         unsupportedCodecSeen = probe.codec;
+        if ((probe.codec === "hevc" || probe.codec === "h265") && !hevcFallback) {
+          hevcFallback = { source: parsed, item, codec: probe.codec };
+        }
         continue;
       }
 
@@ -236,6 +240,15 @@ export async function POST(request: Request) {
       chosenItem = item;
       chosenCodec = probe.codec;
       break;
+    }
+
+    // If only H.265/HEVC is available (no H.264 substream), serve it via MediaMTX LL-HLS (fMP4)
+    let useHlsPrimary = false;
+    if ((!chosenSource || !chosenItem) && hevcFallback) {
+      chosenSource = hevcFallback.source;
+      chosenItem = hevcFallback.item;
+      chosenCodec = hevcFallback.codec;
+      useHlsPrimary = true;
     }
 
     if (!chosenSource || !chosenItem) {
@@ -303,7 +316,9 @@ export async function POST(request: Request) {
       ok: true,
       codec: chosenCodec,
       quality: chosenIsSub ? "sub" : "main",
-      whepUrl: `/api/webrtc/${encodeURIComponent(pathName)}/whep`,
+      transport: useHlsPrimary ? "hls" : "webrtc",
+      whepUrl: useHlsPrimary ? undefined : `/api/webrtc/${encodeURIComponent(pathName)}/whep`,
+      hlsUrl: `/api/hls/${encodeURIComponent(pathName)}/index.m3u8`,
       playbackUrl: `/api/webrtc/${encodeURIComponent(pathName)}/?controls=false&muted=true&autoplay=true&playsInline=true`,
     });
   } catch (error) {

@@ -107,7 +107,15 @@ app.prepare().then(async () => {
     mediaMtx = spawn(mediamtxPath, fs.existsSync(configPath) ? [configPath] : [], {
       cwd: __dirname,
       stdio: "inherit",
-      env: mediaEnvironment,
+      env: {
+        ...mediaEnvironment,
+        MTX_HLS: process.env.MTX_HLS ?? "yes",
+        MTX_HLSADDRESS: process.env.MTX_HLSADDRESS ?? "127.0.0.1:8888",
+        MTX_HLSVARIANT: process.env.MTX_HLSVARIANT ?? "lowLatency",
+        MTX_HLSSEGMENTCOUNT: process.env.MTX_HLSSEGMENTCOUNT ?? "3",
+        MTX_HLSSEGMENTDURATION: process.env.MTX_HLSSEGMENTDURATION ?? "1s",
+        MTX_HLSPARTDURATION: process.env.MTX_HLSPARTDURATION ?? "250ms",
+      },
     });
     mediaMtx.on("error", (err) => console.error("Failed to start MediaMTX:", err));
     mediaMtx.on("exit", (code, signal) => {

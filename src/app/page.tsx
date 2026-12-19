@@ -10,6 +10,7 @@ import { useToast } from "@/components/ToastProvider";
 import { WebRtcPlayer } from "@/components/WebRtcPlayer";
 import { PtzControlPad } from "@/components/camera/PtzControlPad";
 import { TalkbackButton } from "@/components/camera/TalkbackButton";
+import { RecentEventsStrip } from "@/components/camera/RecentEventsStrip";
 import { CameraEditModal, type CameraEditDraft } from "@/components/camera/CameraEditModal";
 import { SnapshotLightboxModal } from "@/components/SnapshotLightboxModal";
 import { Pencil, Film, Trash2, Square, CircleDot, X, Maximize2, Image as ImageIcon, Play } from "lucide-react";
@@ -120,6 +121,7 @@ export default function CameraWallPage() {
   const [liveCameras, setLiveCameras] = useState<Set<string>>(new Set());
   const [livePlaybackUrls, setLivePlaybackUrls] = useState<Record<string, string>>({});
   const [liveWhepUrls, setLiveWhepUrls] = useState<Record<string, string>>({});
+  const [liveHlsUrls, setLiveHlsUrls] = useState<Record<string, string>>({});
   const [liveQualities, setLiveQualities] = useState<Record<string, "main" | "sub">>({});
   const [liveErrors, setLiveErrors] = useState<Record<string, string>>({});
   const [liveLoading, setLiveLoading] = useState<Set<string>>(new Set());
@@ -992,6 +994,7 @@ export default function CameraWallPage() {
     const result = (await response.json().catch(() => null)) as {
       playbackUrl?: string;
       whepUrl?: string;
+      hlsUrl?: string;
       quality?: "main" | "sub";
       error?: string;
       code?: string;
@@ -1000,8 +1003,9 @@ export default function CameraWallPage() {
       throw new Error(result?.error ?? `Live-Stream konnte nicht gestartet werden (HTTP ${response.status}).`);
     }
     setLivePlaybackUrls((current) => ({ ...current, [cameraId]: result.playbackUrl! }));
-    if (result.whepUrl) {
-      setLiveWhepUrls((current) => ({ ...current, [cameraId]: result.whepUrl! }));
+    setLiveWhepUrls((current) => ({ ...current, [cameraId]: result.whepUrl || "" }));
+    if (result.hlsUrl) {
+      setLiveHlsUrls((current) => ({ ...current, [cameraId]: result.hlsUrl! }));
     }
     setLiveQualities((current) => ({ ...current, [cameraId]: result.quality ?? quality }));
     return result;
@@ -1505,6 +1509,11 @@ export default function CameraWallPage() {
           <Link href="/" className="mt-5 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500">Scanner öffnen</Link>
         </div>
       ) : (
+        <>
+        <RecentEventsStrip
+          hidden={isFullscreen || mobileFocusMode}
+          onOpenFullLog={() => setActivityLogOpen(true)}
+        />
         <div className="flex flex-col gap-3.5 sm:gap-6">
           {Object.entries(
             cameras.reduce((acc, camera) => {
@@ -1821,7 +1830,8 @@ export default function CameraWallPage() {
                   >
                   {isLive ? (
                      <WebRtcPlayer
-                        whepUrl={liveWhepUrls[camera.id]}
+                        whepUrl={liveWhepUrls[camera.id] || undefined}
+                        hlsUrl={liveHlsUrls[camera.id] || undefined}
                         playbackUrl={livePlaybackUrls[camera.id]}
                         title={`Live-Stream ${camera.name}`}
                         objectFit={expandedCameraId === camera.id ? "contain" : "cover"}
@@ -2150,6 +2160,7 @@ export default function CameraWallPage() {
             </div>
           ))}
         </div>
+        </>
       )}
 
       {activityLogOpen && mounted ? createPortal(

@@ -368,17 +368,34 @@ export function usePlaybackPage() {
     void fetchClips(selectedCameraId, "");
   }, [fetchClips, selectedCameraId]);
 
+  const initialDeepLinkRef = useRef<{ cameraId: string; date: string; at: string } | null>(null);
+  const deepLinkAppliedRef = useRef(false);
+
   useEffect(() => {
     let initialCamId = "";
+    let initialDate = getTodayStr();
     if (typeof window !== "undefined") {
-      const q = new URLSearchParams(window.location.search).get("cameraId");
-      if (q) {
-        initialCamId = q;
-        setSelectedCameraId(q);
+      const sp = new URLSearchParams(window.location.search);
+      const qCam = sp.get("cameraId");
+      const qDate = sp.get("date");
+      const qAt = sp.get("at");
+      if (qCam) {
+        initialCamId = qCam;
+        setSelectedCameraId(qCam);
+        setSelectedCameraIds([qCam]);
+      }
+      if (qDate && /^\d{4}-\d{2}-\d{2}$/.test(qDate)) {
+        initialDate = qDate;
+        setSelectedDate(qDate);
+        setCalendarMonth(qDate.slice(0, 7));
+      }
+      if (qCam && qAt && /^\d{2}:\d{2}(?::\d{2})?$/.test(qAt)) {
+        initialDeepLinkRef.current = { cameraId: qCam, date: initialDate, at: qAt };
+        setJumpTimeInput(qAt.slice(0, 5));
       }
     }
     fetchCameras();
-    fetchClips(initialCamId, getTodayStr());
+    fetchClips(initialCamId, initialDate);
   }, [fetchClips]);
 
   useEffect(() => {
@@ -1638,6 +1655,8 @@ export function usePlaybackPage() {
     zoomToWindow,
     goToNow,
     panTimeline,
+    initialDeepLinkRef,
+    deepLinkAppliedRef,
     jumpToMotionCluster,
     playEvent,
     focusEventOnTimeline,
