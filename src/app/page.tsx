@@ -131,6 +131,7 @@ export default function CameraWallPage() {
   const [batchRecordLoading, setBatchRecordLoading] = useState(false);
   const [storageTargets, setStorageTargets] = useState<Array<{ id: string; name: string; path: string; isDefault: boolean }>>([]);
   const [storageWarnings, setStorageWarnings] = useState<string[]>([]);
+  const [operationsOpen, setOperationsOpen] = useState(false);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [activityLogOpen, setActivityLogOpen] = useState(false);
@@ -1325,13 +1326,12 @@ export default function CameraWallPage() {
       className={`camera-wall min-h-[70vh] rounded-2xl bg-slate-950 p-2 sm:p-4 ${mobileFocusMode ? "mobile-monitor-mode" : ""}`}
     >
       {storageWarnings.length > 0 && (
-        <div role="status" className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+        <div role="status" className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
           Aufnahmespeicher nicht verfügbar: {storageWarnings.join(", ")}. Aufnahmen können pausiert sein. Livebilder bleiben unabhängig davon verfügbar.
         </div>
       )}
-      <div className={`camera-wall-toolbar mb-2.5 sm:mb-3.5 ${(isFullscreen && !controlsVisible) || mobileFocusMode ? "hidden" : "block"}`}>
-        <OperationsPanel onSnapshot={setOperations} />
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+      <div className={`camera-wall-toolbar mb-2.5 ${(isFullscreen && !controlsVisible) || mobileFocusMode ? "hidden" : "block"}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
           <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap min-w-0">
             <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight whitespace-nowrap">Monitore</h1>
             <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-300 whitespace-nowrap">
@@ -1368,6 +1368,35 @@ export default function CameraWallPage() {
                 <span className="whitespace-nowrap">Alle bei Bewegung</span>
               </button>
             ) : null}
+            {(() => {
+              const opsCams = Object.values(operations?.cameras || {});
+              const problems = opsCams.filter((c) =>
+                operationIsFresh(c) && ["stalled", "gap", "unreadable", "storage_offline"].includes(c.recording)
+              ).length;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setOperationsOpen((v) => !v)}
+                  aria-expanded={operationsOpen}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition whitespace-nowrap ${
+                    operationsOpen
+                      ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
+                      : problems > 0
+                      ? "border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                      : "border-slate-700/80 bg-slate-900/70 text-slate-300 hover:bg-slate-800 hover:text-white"
+                  }`}
+                  title="Betriebsstatus & Diagnose ein-/ausblenden"
+                >
+                  <span className="text-[10px]">{operationsOpen ? "▾" : "▸"}</span>
+                  <span>Betriebsstatus</span>
+                  {problems > 0 && (
+                    <span className="rounded bg-amber-500/30 px-1 text-[10px] font-bold text-amber-200">
+                      {problems} prüfen
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
@@ -1476,6 +1505,7 @@ export default function CameraWallPage() {
             )}
           </div>
         </div>
+        <OperationsPanel onSnapshot={setOperations} open={operationsOpen} hideSummary />
       </div>
 
       {isFullscreen || mobileFocusMode ? (

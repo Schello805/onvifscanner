@@ -176,12 +176,12 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
 
       {/* Horizontal Scrollable Cards */}
       {!collapsed && (
-        <div className="mt-2 flex gap-2 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
+        <div className="mt-2 flex gap-2.5 overflow-x-auto pb-1.5 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
           {loading && events.length === 0 ? (
-            Array.from({ length: 5 }).map((_, idx) => (
+            Array.from({ length: 4 }).map((_, idx) => (
               <div
                 key={idx}
-                className="h-[104px] w-[176px] shrink-0 animate-pulse rounded-xl border border-white/10 bg-slate-800/60"
+                className="h-[132px] sm:h-[150px] w-[232px] sm:w-[268px] shrink-0 animate-pulse rounded-xl border border-white/10 bg-slate-800/60"
               />
             ))
           ) : mode === "episodes" ? (
@@ -194,60 +194,60 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
                 startClock === endClock ? `${startClock} Uhr` : `${startClock}–${endClock}`;
 
               const cardInner = (
-                <>
-                  <div className="relative h-[82px] w-full overflow-hidden bg-slate-950">
-                    {ep.coverImageUrl ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
-                        src={ep.coverImageUrl}
-                        alt={ep.routeLabel}
-                        loading="lazy"
-                        className="h-full w-full object-cover transition duration-200 group-hover/ep:scale-105"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-slate-600">
-                        <Film className="h-6 w-6" />
-                      </div>
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
+                <div className="relative aspect-video w-full overflow-hidden bg-slate-950">
+                  {ep.coverImageUrl ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={ep.coverImageUrl}
+                      alt={ep.routeLabel}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition duration-200 group-hover/ep:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-slate-600">
+                      <Film className="h-8 w-8" />
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/20" />
 
-                    {/* Top-left time */}
-                    <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white backdrop-blur-sm">
-                      {formatDayShort(ep.startedAt) !== "Heute"
-                        ? `${formatDayShort(ep.startedAt)} · `
-                        : ""}
-                      {timeLabel}
+                  {/* Top-left time */}
+                  <span className="absolute left-2 top-2 rounded-md bg-black/75 px-2 py-0.5 font-mono text-[11px] font-bold text-white backdrop-blur-sm border border-white/10">
+                    {formatDayShort(ep.startedAt) !== "Heute"
+                      ? `${formatDayShort(ep.startedAt)} · `
+                      : ""}
+                    {timeLabel}
+                  </span>
+
+                  {/* Top-right event count for grouped episodes */}
+                  {isMulti && (
+                    <span className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-md bg-amber-500 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-slate-950 shadow">
+                      <Sparkles className="h-3 w-3" />
+                      {ep.eventCount}
                     </span>
+                  )}
 
-                    {/* Top-right event count for grouped episodes */}
-                    {isMulti && (
-                      <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-0.5 rounded bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-950 shadow">
-                        <Sparkles className="h-2.5 w-2.5" />
-                        {ep.eventCount}
-                      </span>
-                    )}
-
-                    {/* Bottom labels */}
+                  {/* Bottom overlay: detected object/plate badges + camera route */}
+                  <div className="absolute inset-x-0 bottom-0 flex flex-col gap-1 px-2.5 pb-2 pt-4">
                     {ep.labels.length > 0 && (
-                      <div className="absolute bottom-1 left-1.5 right-1.5 flex flex-wrap gap-1">
+                      <div className="flex flex-wrap gap-1">
                         {ep.labels.slice(0, 2).map((lbl) => (
                           <span
                             key={lbl}
-                            className="truncate max-w-[115px] rounded bg-sky-500/85 px-1.5 py-0.2 text-[9px] font-bold text-slate-950"
+                            className="truncate max-w-[140px] rounded bg-sky-400/90 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 shadow-sm"
                           >
                             {lbl}
                           </span>
                         ))}
                       </div>
                     )}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate text-xs font-bold text-white drop-shadow">
+                        {ep.routeLabel}
+                      </span>
+                      <Play className="h-3.5 w-3.5 shrink-0 text-amber-400 fill-amber-400/80 opacity-85 group-hover/ep:opacity-100 group-hover/ep:scale-110 transition" />
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between gap-1 px-2 py-1.5 bg-slate-950/90">
-                    <span className="truncate text-[11px] font-semibold text-slate-100">
-                      {ep.routeLabel}
-                    </span>
-                    <Play className="h-3 w-3 shrink-0 text-amber-400 opacity-75 group-hover/ep:opacity-100" />
-                  </div>
-                </>
+                </div>
               );
 
               if (isMulti) {
@@ -256,7 +256,7 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
                     key={ep.id}
                     type="button"
                     onClick={() => setSelectedEpisode(ep)}
-                    className="group/ep flex w-[184px] shrink-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-950 text-left shadow-md transition hover:border-amber-400/60"
+                    className="group/ep flex w-[232px] sm:w-[268px] shrink-0 flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950 text-left shadow-md transition hover:border-amber-400/70"
                     title={`${ep.routeLabel} (${ep.eventCount} Ereignisse) – klicken für Details & Wiedergabe`}
                   >
                     {cardInner}
@@ -268,7 +268,7 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
                 <Link
                   key={ep.id}
                   href={deepLink}
-                  className="group/ep flex w-[184px] shrink-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-950 text-left shadow-md transition hover:border-amber-400/60"
+                  className="group/ep flex w-[232px] sm:w-[268px] shrink-0 flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950 text-left shadow-md transition hover:border-amber-400/70"
                   title={`${ep.routeLabel} um ${startClock} Uhr in der Wiedergabe öffnen`}
                 >
                   {cardInner}
@@ -280,10 +280,10 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
               <Link
                 key={ev.id}
                 href={buildPlaybackDeepLink(ev.cameraId, ev.timestamp)}
-                className="group/ep flex w-[176px] shrink-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-950 text-left shadow-md transition hover:border-amber-400/60"
+                className="group/ep flex w-[232px] sm:w-[268px] shrink-0 flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950 text-left shadow-md transition hover:border-amber-400/70"
                 title={`${ev.cameraName} · ${ev.message || "Bewegung"} – direkt in Wiedergabe öffnen`}
               >
-                <div className="relative h-[82px] w-full overflow-hidden bg-slate-950">
+                <div className="relative aspect-video w-full overflow-hidden bg-slate-950">
                   {ev.imageUrl ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
@@ -294,19 +294,19 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-slate-600">
-                      <Film className="h-6 w-6" />
+                      <Film className="h-8 w-8" />
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
-                  <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white backdrop-blur-sm">
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-black/20" />
+                  <span className="absolute left-2 top-2 rounded-md bg-black/75 px-2 py-0.5 font-mono text-[11px] font-bold text-white backdrop-blur-sm border border-white/10">
                     {formatClock(ev.timestamp)} Uhr
                   </span>
-                </div>
-                <div className="flex items-center justify-between gap-1 px-2 py-1.5 bg-slate-950/90">
-                  <span className="truncate text-[11px] font-semibold text-slate-100">
-                    {ev.cameraName}
-                  </span>
-                  <Play className="h-3 w-3 shrink-0 text-amber-400 opacity-75 group-hover/ep:opacity-100" />
+                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1.5 px-2.5 pb-2 pt-4">
+                    <span className="truncate text-xs font-bold text-white drop-shadow">
+                      {ev.cameraName}
+                    </span>
+                    <Play className="h-3.5 w-3.5 shrink-0 text-amber-400 fill-amber-400/80 opacity-85 group-hover/ep:opacity-100 group-hover/ep:scale-110 transition" />
+                  </div>
                 </div>
               </Link>
             ))
