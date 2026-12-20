@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronUp, Film, Layers, Play, Sparkles, X, Zap } from "lucide-react";
+import { ChevronDown, ChevronUp, Film, Layers, Play, Zap } from "lucide-react";
+import { EpisodeStoryModal } from "@/components/camera/EpisodeStoryModal";
 import {
   buildPlaybackDeepLink,
   groupMotionEpisodes,
@@ -220,8 +221,11 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
 
                   {/* Top-right event count for grouped episodes */}
                   {isMulti && (
-                    <span className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-md bg-amber-500 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-slate-950 shadow">
-                      <Sparkles className="h-3 w-3" />
+                    <span
+                      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-amber-500 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-slate-950 shadow"
+                      title={`${ep.eventCount} zusammengefasste Clips in dieser Episode`}
+                    >
+                      <Layers className="h-3 w-3" />
                       {ep.eventCount}
                     </span>
                   )}
@@ -314,91 +318,12 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
         </div>
       )}
 
-      {/* Episode Detail Modal (Multi-Camera Story) */}
+      {/* Episode Story Player Modal (rendered via portal above header & monitors) */}
       {selectedEpisode && (
-        <div
-          className="fixed inset-0 z-[100020] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
-          onClick={() => setSelectedEpisode(null)}
-        >
-          <div
-            className="flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-slate-900/90 px-4 py-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                    <Layers className="h-3 w-3" />
-                    Episode · {selectedEpisode.eventCount} Ereignisse
-                  </span>
-                  <span className="font-mono text-xs text-slate-400">
-                    {formatDayShort(selectedEpisode.startedAt)} ·{" "}
-                    {formatClock(selectedEpisode.startedAt)}–{formatClock(selectedEpisode.endedAt)} Uhr
-                  </span>
-                </div>
-                <h3 className="mt-1 truncate text-sm font-bold text-white">
-                  {selectedEpisode.routeLabel}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedEpisode(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
-                aria-label="Episode schließen"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
-              {selectedEpisode.events.map((ev) => (
-                <Link
-                  key={ev.id}
-                  href={buildPlaybackDeepLink(ev.cameraId, ev.timestamp)}
-                  onClick={() => setSelectedEpisode(null)}
-                  className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-2 hover:border-amber-400/50 hover:bg-white/[0.06] transition"
-                >
-                  <div className="h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-black border border-white/10">
-                    {ev.imageUrl ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img src={ev.imageUrl} alt={ev.cameraName} className="h-full w-full object-cover" />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-slate-600">
-                        <Film className="h-5 w-5" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-bold text-white">{ev.cameraName}</span>
-                      <span className="font-mono text-[11px] text-amber-300 shrink-0">
-                        {new Date(ev.timestamp).toLocaleTimeString("de-DE")}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] text-slate-400">
-                      {ev.message || "Bewegung erkannt"}
-                    </p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 border border-amber-500/40 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 shrink-0">
-                    <Play className="h-3 w-3 fill-current" />
-                    Video
-                  </span>
-                </Link>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-white/10 bg-slate-900/80 px-4 py-2.5">
-              <Link
-                href={buildPlaybackDeepLink(selectedEpisode.primaryCameraId, selectedEpisode.startedAt)}
-                onClick={() => setSelectedEpisode(null)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400 transition"
-              >
-                <Play className="h-3.5 w-3.5 fill-slate-950" />
-                Episode ab Start abspielen
-              </Link>
-            </div>
-          </div>
-        </div>
+        <EpisodeStoryModal
+          episode={selectedEpisode}
+          onClose={() => setSelectedEpisode(null)}
+        />
       )}
     </section>
   );
