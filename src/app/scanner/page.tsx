@@ -6,7 +6,8 @@ import type { Credentials, ScanResult, ScanRequest, ScanResponse } from "@/lib/t
 import { loadWallData, saveWallData, upsertWallCameras, wallCameraFromScan, type WallCamera } from "@/lib/cameraWall";
 import { useToast } from "@/components/ToastProvider";
 
-const defaultPorts = "80,443,554,2020,5000,8000,8080,8081,8554,8899,10554,19443";
+const defaultPorts = "80,81,88,443,554,2020,5000,8000,8080,8081,8554,8899,9000,10554,19443,34567,37777";
+const thoroughPorts = "80,81,82,88,443,554,1554,2020,5000,5544,7070,8000,8001,8008,8080,8081,8090,8554,8888,8899,9000,10554,19443,34567,37777";
 function parsePorts(input: string): number[] {
   const ports = input
     .split(",")
@@ -617,7 +618,8 @@ export default function HomePage() {
     ]
   );
 
-  async function runScan() {
+  async function runScan(overrideReq?: Partial<ScanRequest>) {
+    const activeRequest: ScanRequest = { ...request, ...overrideReq };
     runNonceRef.current += 1;
     const runNonce = runNonceRef.current;
     activeRunNonceRef.current = runNonce;
@@ -626,7 +628,7 @@ export default function HomePage() {
     abortRef.current = abortController;
     setError(null);
     setLoading(true);
-    setScanStatus("Scan startet…");
+    setScanStatus(overrideReq ? "Tiefen-Scan startet (ältere & langsame Kameras)…" : "Scan startet…");
     setScanProgress(null);
     setData(null);
     setRawScanData(null);
@@ -695,7 +697,7 @@ export default function HomePage() {
       const res = await fetch(apiUrl("/api/scan/stream"), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(request),
+        body: JSON.stringify(activeRequest),
         signal: abortController.signal
       });
 
@@ -1061,8 +1063,8 @@ export default function HomePage() {
               <span className="text-[11px] font-medium text-slate-300">Suche</span>
               <div className="flex min-w-0 items-center gap-2">
                 <button
-                  className="inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 font-semibold text-white shadow-lg shadow-indigo-950 transition-all hover:bg-indigo-500 active:scale-95 disabled:opacity-50"
-                  onClick={runScan}
+                  className="inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 font-semibold text-white shadow-lg shadow-indigo-950 transition-all hover:bg-indigo-500 active:scale-95 disabled:opacity-50"
+                  onClick={() => void runScan()}
                   disabled={loading}
                 >
                   {loading ? (
@@ -1077,6 +1079,28 @@ export default function HomePage() {
                   )}
                   <span>{loading ? "Sucht…" : "Scannen"}</span>
                 </button>
+
+                {!loading && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPorts(thoroughPorts);
+                      setTimeoutMs(2600);
+                      setConcurrency(48);
+                      setDeepProbe(true);
+                      void runScan({
+                        ports: parsePorts(thoroughPorts),
+                        timeoutMs: 2600,
+                        concurrency: 48,
+                        deepProbe: true,
+                      });
+                    }}
+                    className="h-10 shrink-0 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 active:scale-95"
+                    title="Gründlicher Tiefen-Scan mit längerem Timeout (2,6s), 25 Legacy-Ports & SSDP/UPnP – ideal für ältere oder langsame WLAN-Kameras"
+                  >
+                    Gründlich
+                  </button>
+                )}
 
                 {loading && (
                   <button

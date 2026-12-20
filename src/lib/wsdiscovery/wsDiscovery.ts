@@ -117,28 +117,32 @@ async function wsDiscoveryRaw(
   await new Promise<void>((resolve, reject) => {
     const startAt = Date.now();
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    let retransmitTimer: ReturnType<typeof setTimeout> | null = null;
+    let retransmitTimer1: ReturnType<typeof setTimeout> | null = null;
+    let retransmitTimer2: ReturnType<typeof setTimeout> | null = null;
     const hardTimer = setTimeout(() => finish(), timeoutMs);
 
     const finish = () => {
       clearTimeout(hardTimer);
       if (idleTimer) clearTimeout(idleTimer);
-      if (retransmitTimer) clearTimeout(retransmitTimer);
+      if (retransmitTimer1) clearTimeout(retransmitTimer1);
+      if (retransmitTimer2) clearTimeout(retransmitTimer2);
       resolve();
     };
 
     const scheduleIdleCheck = () => {
       if (idleTimer) clearTimeout(idleTimer);
       const elapsed = Date.now() - startAt;
-      // Wait at least 1100ms total; once responses start arriving, finish after 450ms of silence
-      const waitMs = Math.max(450, 1100 - elapsed);
+      // Give slower Wi-Fi / older ONVIF 1.0 cameras at least 1500ms total and 650ms of silence
+      const minTotal = Math.min(timeoutMs, 1500);
+      const waitMs = Math.max(650, minTotal - elapsed);
       idleTimer = setTimeout(() => finish(), waitMs);
     };
 
     const onAbort = () => {
       clearTimeout(hardTimer);
       if (idleTimer) clearTimeout(idleTimer);
-      if (retransmitTimer) clearTimeout(retransmitTimer);
+      if (retransmitTimer1) clearTimeout(retransmitTimer1);
+      if (retransmitTimer2) clearTimeout(retransmitTimer2);
       try {
         socket.close();
       } catch {
@@ -154,7 +158,8 @@ async function wsDiscoveryRaw(
     socket.once("error", (e) => {
       clearTimeout(hardTimer);
       if (idleTimer) clearTimeout(idleTimer);
-      if (retransmitTimer) clearTimeout(retransmitTimer);
+      if (retransmitTimer1) clearTimeout(retransmitTimer1);
+      if (retransmitTimer2) clearTimeout(retransmitTimer2);
       socket.close();
       reject(e);
     });
@@ -210,12 +215,14 @@ async function wsDiscoveryRaw(
       }
 
       sendAllProbes();
-      // Retransmit once after 350ms to catch Wi-Fi cameras that drop a single UDP multicast packet
+      // Retransmit twice (350ms and 950ms) to reliably wake slow Wi-Fi / legacy ONVIF 1.0 cameras
       if (timeoutMs >= 900) {
-        retransmitTimer = setTimeout(() => sendAllProbes(), 350);
+        retransmitTimer1 = setTimeout(() => sendAllProbes(), 350);
       }
-      // If no device responds at all within 1500ms (capped by timeoutMs), don't burn 4s waiting on empty LAN
-      idleTimer = setTimeout(() => finish(), Math.min(timeoutMs, 1600));
+      if (timeoutMs >= 1800) {
+        retransmitTimer2 = setTimeout(() => sendAllProbes(), 950);
+      }
+      idleTimer = setTimeout(() => finish(), Math.min(timeoutMs, 2200));
     });
   });
 

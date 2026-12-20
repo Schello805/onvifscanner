@@ -1,6 +1,7 @@
 import type { ParsedScanRequest } from "@/lib/scan/validation";
 import type { Credentials, ScanResponse, ScanResult } from "@/lib/types";
 import { wsDiscoveryProbe } from "@/lib/wsdiscovery/wsDiscovery";
+import { ssdpCameraDiscovery, type SsdpCameraHint } from "@/lib/wsdiscovery/ssdpDiscovery";
 import { expandCidr } from "@/lib/net/ip";
 import { mapLimit } from "@/lib/util/mapLimit";
 import { scanTcpPorts } from "@/lib/scan/tcpScan";
@@ -102,14 +103,19 @@ export async function runScan(
 
     // Prioritize known active ARP neighbors first so live cameras appear in the first second of the scan
     let orderedIps = ips;
+    let warmIpSet = new Set<string>();
     try {
       const initialArp = await getArpTable();
       if (initialArp.size > 0) {
         const warm: string[] = [];
         const cold: string[] = [];
         for (const ip of ips) {
-          if (initialArp.has(ip)) warm.push(ip);
-          else cold.push(ip);
+          if (initialArp.has(ip)) {
+            warm.push(ip);
+            warmIpSet.add(ip);
+          } else {
+            cold.push(ip);
+          }
         }
         orderedIps = [...warm, ...cold];
       }
@@ -120,17 +126,29 @@ export async function runScan(
     const ports = req.ports ?? [];
     const concurrency = req.concurrency;
     const deepProbeCidr = req.deepProbe && req.preset !== "auto";
-    // TCP connect on local LAN responds in <50ms; cap TCP socket timeout so dead hosts don't stall workers
-    const tcpConnectTimeoutMs = ips.length > 16 ? Math.min(req.timeoutMs, 650) : req.timeoutMs;
+    // Respect higher user timeouts (e.g. Deep Scan for slow/older Wi-Fi cameras), while keeping fast scans snappy on dead IPs
+    const baseTcpTimeoutMs =
+      ips.length > 16
+        ? req.timeoutMs > 1500
+          ? Math.min(req.timeoutMs, 2200)
+          : Math.min(req.timeoutMs, 900)
+        : req.timeoutMs;
+    const warmTcpTimeoutMs = Math.min(Math.max(baseTcpTimeoutMs, req.timeoutMs), 2200);
+    const httpBannerTimeoutMs = Math.min(Math.max(900, Math.round(req.timeoutMs * 0.75)), 2200);
 
     let done = 0;
     const scanned = await mapLimit(orderedIps, concurrency, async (ip) => {
       throwIfAborted();
-      const openTcpPorts = await scanTcpPorts(ip, ports, tcpConnectTimeoutMs);
+      const isWarm = warmIpSet.has(ip);
+      let openTcpPorts = await scanTcpPorts(ip, ports, isWarm ? warmTcpTimeoutMs : baseTcpTimeoutMs);
+      // 2nd-chance retry for ARP-alive hosts that dropped the first SYN packet (sleepy Wi-Fi / busy legacy camera CPUs)
+      if (openTcpPorts.length === 0 && isWarm && !signal?.aborted) {
+        openTcpPorts = await scanTcpPorts(ip, ports, Math.min(warmTcpTimeoutMs + 400, 2600));
+      }
       const result: ScanResult = { ip, openTcpPorts };
 
       const rtspPort = openTcpPorts.find((p) =>
-        [554, 8554, 10554, 8555].includes(p)
+        [554, 8554, 10554, 8555, 5544, 7070, 1554].includes(p)
       );
       if (rtspPort) {
         if (deepProbeCidr) {
@@ -155,7 +173,7 @@ export async function runScan(
       }
 
       // If HTTP/ONVIF port is open, try common ONVIF device_service paths in priority order (dedicated ONVIF ports first).
-      const onvifPortPriority = [8899, 8000, 2020, 19443, 5000, 8080, 8888, 8081, 80];
+      const onvifPortPriority = [8899, 8000, 2020, 19443, 5000, 88, 8080, 8888, 8081, 8008, 8090, 81, 80];
       const onvifHttpPorts = openTcpPorts
         .filter((p) => onvifPortPriority.includes(p))
         .sort((a, b) => onvifPortPriority.indexOf(a) - onvifPortPriority.indexOf(b));
@@ -167,21 +185,23 @@ export async function runScan(
       if (httpsPort) xaddrs.push(`https://${ip}:${httpsPort}/onvif/device_service`);
 
       const hasDedicatedCameraPort = openTcpPorts.some((p) =>
-        [554, 8554, 10554, 8555, 8000, 8899, 2020, 5000, 19443].includes(p)
+        [554, 8554, 10554, 8555, 5544, 7070, 1554, 8000, 8899, 2020, 5000, 19443, 88, 9000, 34567, 37777].includes(p)
       );
       const alreadyProbedByWs = Boolean(skipOnvifIps?.has(ip));
       const shouldProbeOnvifNow = !alreadyProbedByWs && req.deepProbe && (deepProbeCidr || hasDedicatedCameraPort);
 
-      // For hosts that ONLY expose HTTP ports (e.g. legacy D-Link DCS cameras without RTSP/ONVIF),
-      // run a tiny 500ms HTTP root banner check to see if it identifies as an IP camera.
-      const hasOnlyWebPorts =
-        !hasDedicatedCameraPort && openTcpPorts.some((p) => [80, 8080, 8081, 443].includes(p));
+      // For hosts that ONLY expose HTTP ports (e.g. legacy D-Link DCS / Foscam / Axis / Instar / Edimax cameras without RTSP/ONVIF),
+      // run an HTTP root banner check across up to 2 open web ports to see if it identifies as an IP camera.
+      const webCandidatePorts = openTcpPorts.filter((p) => [80, 81, 82, 88, 8001, 8008, 8080, 8081, 8090, 8888, 443].includes(p));
+      const hasOnlyWebPorts = !hasDedicatedCameraPort && webCandidatePorts.length > 0;
       if (hasOnlyWebPorts && !alreadyProbedByWs) {
-        const webPort = openTcpPorts.find((p) => [80, 8080, 8081, 443].includes(p))!;
-        const banner = await quickDetectHttpCameraBanner(ip, webPort, signal);
-        if (banner.isCamera) {
-          if (banner.manufacturer) result.manufacturer ??= banner.manufacturer;
-          if (banner.model) result.model ??= banner.model;
+        for (const webPort of webCandidatePorts.slice(0, 2)) {
+          const banner = await quickDetectHttpCameraBanner(ip, webPort, httpBannerTimeoutMs, signal);
+          if (banner.isCamera) {
+            if (banner.manufacturer) result.manufacturer ??= banner.manufacturer;
+            if (banner.model) result.model ??= banner.model;
+            break;
+          }
         }
       }
 
@@ -254,13 +274,13 @@ export async function runScan(
       }
       if (isConfirmedCamera(r)) return true;
       const ports = r.openTcpPorts ?? [];
-      if (ports.some((p) => [554, 8554, 10554, 8555, 8000, 8899, 2020, 5000, 19443].includes(p))) {
+      if (ports.some((p) => [554, 8554, 10554, 8555, 5544, 7070, 1554, 8000, 8899, 2020, 5000, 19443, 88, 9000, 34567, 37777].includes(p))) {
         return true;
       }
-      // Keep HTTP-only hosts whose MAC OUI belongs to a known camera brand (e.g. D-Link, Foscam, Axis, SONOFF)
-      if (ports.some((p) => [80, 8080, 8081, 443].includes(p)) && r.manufacturer) {
+      // Keep HTTP-only hosts whose MAC OUI belongs to a known camera brand (e.g. D-Link, Foscam, Axis, SONOFF, Instar, Edimax)
+      if (ports.some((p) => [80, 81, 82, 88, 8001, 8008, 8080, 8081, 8090, 8888, 443].includes(p)) && r.manufacturer) {
         const m = r.manufacturer.toLowerCase();
-        if (["d-link", "dlink", "sonoff", "foscam", "axis", "hikvision", "dahua", "reolink", "instar", "mobotix", "vivotek", "hanwha", "wansview"].some((v) => m.includes(v))) {
+        if (["d-link", "dlink", "sonoff", "foscam", "axis", "hikvision", "dahua", "reolink", "instar", "mobotix", "vivotek", "hanwha", "wansview", "wanscam", "edimax", "trendnet", "panasonic", "sony", "amcrest", "annke", "safire", "tp-link", "tapo", "ubiquiti"].some((v) => m.includes(v))) {
           return true;
         }
       }
@@ -277,10 +297,15 @@ export async function runScan(
 
   if (req.preset === "auto") {
     const wsClaimedIps = new Set<string>();
-    const [wsFound, cidrFound] = await Promise.all([
+    const discoveryTimeout = clampInt(
+      req.timeoutMs > 1500 ? Math.max(3500, req.timeoutMs) : (process.env.WS_DISCOVERY_TIMEOUT_MS ?? "2500"),
+      500,
+      15000
+    );
+    const [wsFound, ssdpHints, cidrFound] = await Promise.all([
       (async () => {
         const found = await wsDiscoveryProbe({
-          discoveryTimeoutMs: clampInt(process.env.WS_DISCOVERY_TIMEOUT_MS ?? "2500", 500, 15000),
+          discoveryTimeoutMs: discoveryTimeout,
           timeoutMs: req.timeoutMs,
           deepProbe: req.deepProbe,
           credentials: req.credentials,
@@ -308,10 +333,22 @@ export async function runScan(
         onPhase?.({ type: "phase", phase: "discovery", status: "done", message: `${found.length} Kamera(s) per WS-Discovery gefunden` });
         return found;
       })(),
+      ssdpCameraDiscovery(Math.min(discoveryTimeout, 3000), signal).catch(() => [] as SsdpCameraHint[]),
       runCidrPhase(wsClaimedIps)
     ]);
     results.push(...wsFound);
     mergeResults(results, cidrFound);
+
+    // Merge legacy/UPnP cameras discovered via SSDP (e.g. older D-Link, Axis, Foscam, Instar on custom HTTP ports)
+    if (ssdpHints.length > 0) {
+      const ssdpItems: ScanResult[] = ssdpHints.map((hint) => ({
+        ip: hint.ip,
+        openTcpPorts: hint.port ? [hint.port] : [80],
+        manufacturer: hint.manufacturer,
+        model: hint.model,
+      }));
+      mergeResults(results, ssdpItems);
+    }
   } else if (req.preset === "ws-discovery") {
     const found = await runWsDiscoveryPhase();
     results.push(...found);
@@ -767,6 +804,7 @@ function clampInt(value: unknown, min: number, max: number): number {
 async function quickDetectHttpCameraBanner(
   ip: string,
   port: number,
+  timeoutMs = 1100,
   outerSignal?: AbortSignal
 ): Promise<{ isCamera: boolean; manufacturer?: string; model?: string }> {
   const proto = port === 443 ? "https" : "http";
@@ -777,7 +815,7 @@ async function quickDetectHttpCameraBanner(
     if (outerSignal.aborted) return { isCamera: false };
     outerSignal.addEventListener("abort", onAbort, { once: true });
   }
-  const timer = setTimeout(() => controller.abort(), 550);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${proto}://${hostPort}/`, {
       method: "GET",
@@ -804,25 +842,54 @@ async function quickDetectHttpCameraBanner(
     if (www.includes("axis") || server.includes("axis")) {
       return { isCamera: true, manufacturer: "Axis" };
     }
-    if (www.includes("hikvision") || www.includes("isapi") || server.includes("hikvision")) {
+    if (www.includes("hikvision") || www.includes("isapi") || server.includes("hikvision") || server.includes("app-webs")) {
       return { isCamera: true, manufacturer: "Hikvision" };
     }
     if (www.includes("dahua") || server.includes("dh_web") || server.includes("dahua")) {
       return { isCamera: true, manufacturer: "Dahua" };
+    }
+    if (www.includes("instar") || /^in-\d{4}/i.test(realm)) {
+      return { isCamera: true, manufacturer: "Instar", model: /^in-\d{4}/i.test(realm) ? realm : undefined };
+    }
+    if (www.includes("edimax") || /^ic-\d{4}/i.test(realm)) {
+      return { isCamera: true, manufacturer: "Edimax" };
+    }
+    if (www.includes("vivotek") || server.includes("vivotek")) {
+      return { isCamera: true, manufacturer: "Vivotek" };
+    }
+    if (www.includes("mobotix") || server.includes("mobotix")) {
+      return { isCamera: true, manufacturer: "Mobotix" };
+    }
+    if (www.includes("trendnet") || /^tv-ip/i.test(realm)) {
+      return { isCamera: true, manufacturer: "TRENDnet" };
+    }
+    if (www.includes("reolink") || server.includes("reolink")) {
+      return { isCamera: true, manufacturer: "Reolink" };
+    }
+    if (www.includes("panasonic") || server.includes("panasonic")) {
+      return { isCamera: true, manufacturer: "Panasonic" };
     }
     if (
       www.includes("ip camera") ||
       www.includes("network camera") ||
       www.includes("netcam") ||
       www.includes("ipcam") ||
+      www.includes("netwave") ||
+      www.includes("wanscam") ||
+      www.includes("wansview") ||
+      www.includes("7links") ||
       server.includes("alphapd") ||
       server.includes("uc-httpd") ||
-      server.includes("ipcamera")
+      server.includes("ipcamera") ||
+      server.includes("netwave") ||
+      server.includes("goahead-webs") ||
+      server.includes("boa/") ||
+      server.includes("mini_httpd")
     ) {
       return { isCamera: true };
     }
 
-    // Check small HTML title if 200 OK (e.g. unauthenticated login frameset on D-Link DCS / Foscam / Axis)
+    // Check small HTML title if 200 OK (e.g. unauthenticated login frameset on D-Link DCS / Foscam / Axis / Instar / Xiongmai)
     if (res.ok) {
       const cType = (res.headers.get("content-type") ?? "").toLowerCase();
       if (cType.includes("text/html")) {
@@ -840,15 +907,31 @@ async function quickDetectHttpCameraBanner(
             if (
               lower.includes("<title>network camera") ||
               lower.includes("<title>ip camera") ||
+              lower.includes("<title>ipcam") ||
+              lower.includes("<title>netcam") ||
+              lower.includes("<title>net surveillance") ||
               lower.includes("d-link internet camera") ||
               lower.includes("wireless internet camera") ||
               lower.includes("webviewer for") ||
+              lower.includes("instar ip") ||
+              lower.includes("foscam") ||
+              lower.includes("reolink") ||
               lower.includes("/video/mjpg.cgi") ||
-              lower.includes("/image/jpeg.cgi")
+              lower.includes("/image/jpeg.cgi") ||
+              lower.includes("/videostream.cgi") ||
+              lower.includes("/snapshot.cgi")
             ) {
               return {
                 isCamera: true,
-                manufacturer: lower.includes("d-link") ? "D-Link" : undefined
+                manufacturer: lower.includes("d-link")
+                  ? "D-Link"
+                  : lower.includes("foscam")
+                  ? "Foscam"
+                  : lower.includes("instar")
+                  ? "Instar"
+                  : lower.includes("reolink")
+                  ? "Reolink"
+                  : undefined
               };
             }
           }
