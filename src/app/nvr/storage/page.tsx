@@ -99,6 +99,8 @@ export default function StorageManagementPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [fixingPath, setFixingPath] = useState<string | null>(null);
+  const [fixCommandsByPath, setFixCommandsByPath] = useState<Record<string, string>>({});
+  const [copiedCommandPath, setCopiedCommandPath] = useState<string | null>(null);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -226,28 +228,61 @@ export default function StorageManagementPage() {
     }
   };
 
+  const buildClientFallbackCommand = (targetPath: string) => {
+    const p = targetPath.trim();
+    const quoted = /^[a-zA-Z0-9_./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`;
+    return [
+      `mkdir -p ${quoted}`,
+      `chown -R onvifscanner:onvifscanner ${quoted}`,
+      `chmod -R 775 ${quoted}`,
+    ].join("\n");
+  };
+
+  const handleCopyFixCommand = async (targetPath: string, cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCommandPath(targetPath);
+      toast.success("Terminal-Befehle in die Zwischenablage kopiert!");
+      window.setTimeout(() => {
+        setCopiedCommandPath((prev) => (prev === targetPath ? null : prev));
+      }, 2500);
+    } catch {
+      toast.info("Bitte die Befehle manuell markieren und kopieren.");
+    }
+  };
+
   const handleFixPermissions = async (pathToFix: string) => {
-    if (!pathToFix.trim()) return;
-    setFixingPath(pathToFix);
+    const clean = pathToFix.trim();
+    if (!clean) return;
+    setFixingPath(clean);
     try {
       const res = await fetch("/api/nvr/storage/fix-permission", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: pathToFix.trim() }),
+        body: JSON.stringify({ path: clean }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
+        setFixCommandsByPath((prev) => {
+          const next = { ...prev };
+          delete next[clean];
+          return next;
+        });
         toast.success(data.message || "Schreibrechte erfolgreich eingerichtet!");
         await fetchTargets();
         await fetchDiscoveredVolumes();
         if (testResult) {
-          handleTestPath(pathToFix);
+          handleTestPath(clean);
         }
       } else {
-        toast.error(data.error || "Fehler beim Anpassen der Berechtigungen.");
+        const cmd = data.manualCommand || buildClientFallbackCommand(clean);
+        setFixCommandsByPath((prev) => ({ ...prev, [clean]: cmd }));
+        toast.warning("Root-Rechte benötigt – Terminal-Befehle zum Kopieren werden direkt angezeigt.");
       }
-    } catch (err: any) {
-      toast.error("Fehler: " + (err?.message || "Konnte Berechtigungen nicht anpassen."));
+    } catch {
+      const cmd = buildClientFallbackCommand(clean);
+      setFixCommandsByPath((prev) => ({ ...prev, [clean]: cmd }));
+      toast.warning("Automatische Reparatur fehlgeschlagen – Terminal-Befehle zum Kopieren angezeigt.");
     } finally {
       setFixingPath(null);
     }
@@ -805,6 +840,25 @@ export default function StorageManagementPage() {
                         <Wrench className="h-3.5 w-3.5" />
                         {fixingPath === target.path ? "Repariere Berechtigungen..." : "Schreibrechte jetzt per Klick reparieren"}
                       </button>
+                      {fixCommandsByPath[target.path] && (
+                        <div className="mt-1 space-y-1.5 rounded-lg border border-amber-500/35 bg-black/50 p-2.5 text-[11px] text-slate-200">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-amber-200">
+                              Einmalig im LXC-Terminal als root ausführen:
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyFixCommand(target.path, fixCommandsByPath[target.path])}
+                              className="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/20 transition cursor-pointer"
+                            >
+                              {copiedCommandPath === target.path ? "✓ Kopiert!" : "📋 Kopieren"}
+                            </button>
+                          </div>
+                          <pre className="select-all overflow-x-auto whitespace-pre rounded border border-white/10 bg-slate-950/90 p-2 font-mono text-[11px] leading-relaxed text-cyan-200">
+                            {fixCommandsByPath[target.path]}
+                          </pre>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1341,13 +1395,46 @@ export default function StorageManagementPage() {
                           {/* Direct repair button */}
                           <button
                             type="button"
-                            disabled={fixingPath === newPath}
+                            disabled={fixingPath === newPath.trim()}
                             onClick={() => handleFixPermissions(newPath)}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 active:scale-95 transition-all disabled:opacity-50"
                           >
                             <Wrench className="h-3.5 w-3.5" />
-                            {fixingPath === newPath ? "Repariere Berechtigungen..." : "Schreibrechte jetzt per Klick reparieren"}
+                            {fixingPath === newPath.trim() ? "Repariere Berechtigungen..." : "Schreibrechte jetzt per Klick reparieren"}
                           </button>
+                          {fixCommandsByPath[newPath.trim()] && (
+                            <div className="mt-2 space-y-1.5 rounded-lg border border-amber-500/35 bg-black/55 p-2.5 text-[11px] text-slate-200">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-amber-200">
+                                  Einmalig im LXC-Terminal als root ausführen:
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleCopyFixCommand(
+                                        newPath.trim(),
+                                        fixCommandsByPath[newPath.trim()]
+                                      )
+                                    }
+                                    className="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/20 transition cursor-pointer"
+                                  >
+                                    {copiedCommandPath === newPath.trim() ? "✓ Kopiert!" : "📋 Befehle kopieren"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleTestPath(newPath)}
+                                    className="rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25 transition cursor-pointer"
+                                  >
+                                    ↻ Erneut testen
+                                  </button>
+                                </div>
+                              </div>
+                              <pre className="select-all overflow-x-auto whitespace-pre rounded border border-white/10 bg-slate-950/90 p-2 font-mono text-[11px] leading-relaxed text-cyan-200">
+                                {fixCommandsByPath[newPath.trim()]}
+                              </pre>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

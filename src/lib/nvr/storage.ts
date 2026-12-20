@@ -1,5 +1,6 @@
 import fs from "fs";
 import fsp from "fs/promises";
+import os from "os";
 import path from "path";
 import { execFile } from "child_process";
 import util from "util";
@@ -193,42 +194,75 @@ export async function testStoragePath(targetPath: string, autoCreate = false) {
 /**
  * Automatically fixes write permissions on a folder via helper script or direct chmod.
  */
+function getServiceUsername(): string {
+  try {
+    return os.userInfo().username || process.env.USER || "onvifscanner";
+  } catch {
+    return process.env.USER || "onvifscanner";
+  }
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+export function buildManualPermissionCommand(targetPath: string): {
+  manualCommand: string;
+  serviceUser: string;
+} {
+  const serviceUser = getServiceUsername();
+  const cleanPath = path.resolve(targetPath.trim());
+  const quoted = /^[a-zA-Z0-9_./-]+$/.test(cleanPath) ? cleanPath : shellSingleQuote(cleanPath);
+  const manualCommand = [
+    `mkdir -p ${quoted}`,
+    `chown -R ${serviceUser}:${serviceUser} ${quoted}`,
+    `chmod -R 775 ${quoted}`,
+  ].join("\n");
+  return { manualCommand, serviceUser };
+}
+
 export async function fixPathPermissions(targetPath: string): Promise<{
   ok: boolean;
   message: string;
   error?: string;
+  manualCommand?: string;
+  serviceUser?: string;
 }> {
   const check = validateStorageTargetPath(targetPath);
   if (!check.ok) {
     return { ok: false, message: check.error || "Ungültiger Pfad.", error: check.error };
   }
   const resolved = check.resolved;
-  try { await runStorageIO("mkdir", { path: resolved }); }
-  catch (error) { return { ok: false, message: "Speicherpfad ist nicht erreichbar.", error: error instanceof Error ? error.message : String(error) }; }
+  const { manualCommand, serviceUser } = buildManualPermissionCommand(resolved);
 
-  // 1. Check if helper script is installed
+  // 1. Try privileged storage helper FIRST (handles root-owned mountpoints like /mnt/1tb)
   const helperPath = "/usr/local/bin/onvifscanner-storage-helper";
   if (fs.existsSync(helperPath)) {
     try {
-      const { stdout } = await execFileAsync("sudo", [helperPath, "fix-permissions", resolved]);
+      const { stdout } = await execFileAsync("sudo", ["-n", helperPath, "fix-permissions", resolved], {
+        timeout: 10_000,
+      });
       const res = JSON.parse(stdout.trim());
       if (res.ok) {
         return { ok: true, message: "Berechtigungen wurden erfolgreich über den System-Dienst freigegeben." };
       }
     } catch (helperErr: any) {
-      console.warn("Storage helper failed, trying fallback chmod:", helperErr?.message);
+      console.warn("Storage helper failed, trying direct mkdir/chmod fallback:", helperErr?.message);
     }
   }
 
-  // 2. Direct chmod fallback
+  // 2. Direct mkdir + chmod fallback (if current user already owns parent dir)
   try {
+    await runStorageIO("mkdir", { path: resolved });
     await runStorageIO("chmod", { path: resolved });
     return { ok: true, message: "Berechtigungen wurden freigegeben (775)." };
-  } catch (chmodErr: any) {
+  } catch (err: any) {
     return {
       ok: false,
-      message: "Berechtigungen konnten nicht automatisch geändert werden.",
-      error: chmodErr?.message || String(chmodErr),
+      message: "Automatische Reparatur benötigt Root-Rechte. Bitte diese Befehle einmalig im LXC-Terminal ausführen:",
+      error: err?.message || String(err),
+      manualCommand,
+      serviceUser,
     };
   }
 }
