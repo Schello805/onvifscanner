@@ -122,7 +122,12 @@ export default function HomePage() {
 
   const [loading, setLoading] = useState(false);
   const [scanStatus, setScanStatus] = useState<string | null>(null);
-  const [scanProgress, setScanProgress] = useState<{ done: number; total: number; phase: string } | null>(null);
+  const [scanProgress, setScanProgress] = useState<{
+    percent: number;
+    done?: number;
+    total?: number;
+    phase?: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<ScanResponse | null>(null);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
@@ -629,7 +634,7 @@ export default function HomePage() {
     setError(null);
     setLoading(true);
     setScanStatus(overrideReq ? "Tiefen-Scan startet (ältere & langsame Kameras)…" : "Scan startet…");
-    setScanProgress(null);
+    setScanProgress({ percent: 2 });
     setData(null);
     setRawScanData(null);
     setExpandedIps({});
@@ -708,6 +713,41 @@ export default function HomePage() {
 
       const contentType = res.headers.get("content-type") ?? "";
       if (contentType.includes("text/event-stream") && res.body) {
+        const scanMode = activeRequest.preset;
+        const phaseFractions: Record<string, number> = {
+          discovery: 0,
+          onvif: 0,
+          cidr: 0,
+          vendor: 0
+        };
+        let maxPercent = 2;
+
+        const updateMonotonicProgress = (
+          detail?: { done?: number; total?: number; phase?: string },
+          floorPercent?: number
+        ) => {
+          let computed = 2;
+          if (scanMode === "ws-discovery") {
+            const disc = Math.max(phaseFractions.discovery, phaseFractions.onvif);
+            computed = 2 + disc * 73 + phaseFractions.vendor * 23;
+          } else if (scanMode === "cidr") {
+            computed = 2 + phaseFractions.cidr * 76 + phaseFractions.vendor * 20;
+          } else {
+            const disc = Math.max(phaseFractions.discovery, phaseFractions.onvif);
+            computed = 2 + disc * 12 + phaseFractions.cidr * 66 + phaseFractions.vendor * 18;
+          }
+          if (floorPercent !== undefined) {
+            computed = Math.max(computed, floorPercent);
+          }
+          maxPercent = Math.min(100, Math.max(maxPercent, computed));
+          setScanProgress((prev) => ({
+            percent: maxPercent,
+            done: detail?.done ?? prev?.done,
+            total: detail?.total ?? prev?.total,
+            phase: detail?.phase ?? prev?.phase
+          }));
+        };
+
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -764,16 +804,44 @@ export default function HomePage() {
                   });
                 } else if (event.type === "progress") {
                   if (event.total > 0) {
-                    setScanProgress({ done: event.done, total: event.total, phase: event.phase });
+                    const frac = Math.min(1, Math.max(0, event.done / event.total));
+                    if (typeof event.phase === "string" && event.phase in phaseFractions) {
+                      phaseFractions[event.phase] = Math.max(phaseFractions[event.phase], frac);
+                    }
+                    updateMonotonicProgress({ done: event.done, total: event.total, phase: event.phase });
                   }
                   if (event.message && event.message !== "ping") {
                     setScanStatus(event.message);
                   }
                 } else if (event.type === "phase") {
+                  if (event.status === "start") {
+                    if (event.phase === "discovery") {
+                      updateMonotonicProgress({ phase: "discovery" }, 5);
+                    } else if (event.phase === "cidr") {
+                      updateMonotonicProgress({ phase: "cidr" }, 8);
+                    } else if (event.phase === "vendor") {
+                      phaseFractions.discovery = 1;
+                      phaseFractions.cidr = 1;
+                      updateMonotonicProgress({ phase: "vendor" }, 80);
+                    }
+                  } else if (event.status === "done") {
+                    if (event.phase === "discovery") {
+                      phaseFractions.discovery = 1;
+                      phaseFractions.onvif = 1;
+                      updateMonotonicProgress();
+                    } else if (event.phase === "cidr") {
+                      phaseFractions.cidr = 1;
+                      updateMonotonicProgress();
+                    } else if (event.phase === "vendor") {
+                      phaseFractions.vendor = 1;
+                      updateMonotonicProgress(undefined, 98);
+                    }
+                  }
                   if (event.message) {
                     setScanStatus(event.message);
                   }
                 } else if (event.type === "result") {
+                  updateMonotonicProgress(undefined, 100);
                   setRawScanData(event.result);
                   const filteredResult = filterScanResponse(event.result, showSavedCameras);
                   setData(filteredResult);
@@ -1150,9 +1218,10 @@ export default function HomePage() {
                   <span className="h-2 w-2 rounded-full bg-indigo-400 animate-ping" />
                   {scanStatus ?? "Scan läuft…"}
                 </span>
-                {scanProgress && scanProgress.total > 0 ? (
+                {scanProgress ? (
                   <span className="font-mono text-slate-400">
-                    {Math.round((scanProgress.done / scanProgress.total) * 100)}% ({scanProgress.done}/{scanProgress.total})
+                    {Math.round(scanProgress.percent)}%
+                    {scanProgress.total && scanProgress.total > 0 ? ` (${scanProgress.done ?? 0}/${scanProgress.total})` : ""}
                     {hiddenExistingCount > 0 ? ` • ${hiddenExistingCount} vorhanden` : ""}
                   </span>
                 ) : (
@@ -1164,8 +1233,8 @@ export default function HomePage() {
               </div>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 transition-all duration-300"
-                  style={{ width: `${scanProgress && scanProgress.total > 0 ? Math.min(100, Math.max(3, (scanProgress.done / scanProgress.total) * 100)) : 40}%` }}
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 transition-all duration-300 ease-out"
+                  style={{ width: `${Math.min(100, Math.max(2, scanProgress?.percent ?? 2))}%` }}
                 />
               </div>
             </div>
