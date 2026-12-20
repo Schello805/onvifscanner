@@ -22,32 +22,13 @@ import {
   type EpisodeEventInput,
   type MotionEpisode,
 } from "@/lib/episodes";
-
-type RecordingClipSummary = {
-  id: string;
-  cameraId: string;
-  timestamp: string;
-  durationSeconds?: number;
-  durationEstimateSec?: number;
-};
-
-type ResolvedStation = {
-  status: "loading" | "video" | "snapshot";
-  clipId?: string;
-  seekOffsetSec: number;
-  clipDurationSec: number;
-  segmentDurationSec: number;
-};
-
-const STORY_SEGMENT_SEC = 14; // Play ~14s per station before advancing to the next camera
-const SNAPSHOT_FALLBACK_SEC = 4.5; // Show snapshot fallback for 4.5s before advancing
-
-function toLocalDateStr(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+import {
+  prewarmStation,
+  resolveEpisodeStations,
+  SNAPSHOT_FALLBACK_SEC,
+  STORY_SEGMENT_SEC,
+  type ResolvedStation,
+} from "@/lib/episodePreload";
 
 function formatClock(iso: string): string {
   const d = new Date(iso);
@@ -84,29 +65,6 @@ function formatDayShort(iso: string): string {
   return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
 }
 
-function findMatchingClip(
-  clips: RecordingClipSummary[],
-  eventMs: number
-): { clip: RecordingClipSummary; seekOffsetSec: number; durationSec: number } | null {
-  let best: { clip: RecordingClipSummary; seekOffsetSec: number; durationSec: number; diff: number } | null = null;
-  for (const clip of clips) {
-    const startMs = Date.parse(clip.timestamp);
-    if (!Number.isFinite(startMs)) continue;
-    const dur = Math.max(5, Number(clip.durationSeconds ?? clip.durationEstimateSec ?? 60));
-    const endMs = startMs + dur * 1000;
-    // Allow 8s tolerance around clip boundaries
-    if (eventMs >= startMs - 8_000 && eventMs <= endMs + 8_000) {
-      const rawOffset = (eventMs - startMs) / 1000;
-      const seekOffsetSec = Math.max(0, Math.min(Math.max(0, dur - 3), rawOffset - 3));
-      const diff = Math.abs(eventMs - Math.max(startMs, Math.min(endMs, eventMs)));
-      if (!best || diff < best.diff) {
-        best = { clip, seekOffsetSec, durationSec: dur, diff };
-      }
-    }
-  }
-  return best ? { clip: best.clip, seekOffsetSec: best.seekOffsetSec, durationSec: best.durationSec } : null;
-}
-
 type EpisodeStoryModalProps = {
   episode: MotionEpisode;
   onClose: () => void;
@@ -131,11 +89,11 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
   const [stationProgress, setStationProgress] = useState(0); // 0..1 for current station
   const [videoReady, setVideoReady] = useState(false);
   const [resolvedMap, setResolvedMap] = useState<Record<string, ResolvedStation>>({});
+  const [preloadedIds, setPreloadedIds] = useState<Record<string, boolean>>({});
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const filmstripRef = useRef<HTMLDivElement | null>(null);
-  const clipCacheRef = useRef<Map<string, RecordingClipSummary[]>>(new Map());
 
   const currentEvent = stations[activeIndex] ?? stations[0];
   const currentResolved: ResolvedStation = currentEvent
@@ -197,88 +155,50 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [goPrev, onClose, stations.length]);
 
-  // Resolve matching recording clips for all unique (cameraId, date) pairs in the episode
+  // Resolve matching recording clips for all stations (uses shared cache if hover-prewarmed)
   useEffect(() => {
     let cancelled = false;
 
-    async function resolveAll() {
-      const uniqueKeys = new Map<string, { cameraId: string; date: string }>();
-      for (const ev of stations) {
-        const date = toLocalDateStr(ev.timestamp);
-        if (!ev.cameraId || !date) continue;
-        const key = `${ev.cameraId}::${date}`;
-        if (!uniqueKeys.has(key)) {
-          uniqueKeys.set(key, { cameraId: ev.cameraId, date });
-        }
+    void resolveEpisodeStations(stations).then((nextResolved) => {
+      if (!cancelled) {
+        setResolvedMap(nextResolved);
       }
+    });
 
-      await Promise.all(
-        Array.from(uniqueKeys.entries()).map(async ([key, { cameraId, date }]) => {
-          if (clipCacheRef.current.has(key)) return;
-          try {
-            const res = await fetch(
-              `/api/nvr/recordings?cameraId=${encodeURIComponent(cameraId)}&date=${encodeURIComponent(date)}`,
-              { cache: "no-store" }
-            );
-            if (!res.ok) {
-              clipCacheRef.current.set(key, []);
-              return;
-            }
-            const data = await res.json().catch(() => ({}));
-            const clips: RecordingClipSummary[] = Array.isArray(data?.clips) ? data.clips : [];
-            clipCacheRef.current.set(key, clips);
-          } catch {
-            clipCacheRef.current.set(key, []);
-          }
-        })
-      );
-
-      if (cancelled) return;
-
-      const nextResolved: Record<string, ResolvedStation> = {};
-      stations.forEach((ev, idx) => {
-        const date = toLocalDateStr(ev.timestamp);
-        const key = `${ev.cameraId}::${date}`;
-        const clips = clipCacheRef.current.get(key) ?? [];
-        const eventMs = Date.parse(ev.timestamp);
-        const matched = Number.isFinite(eventMs) ? findMatchingClip(clips, eventMs) : null;
-
-        if (matched) {
-          // If the next event is soon after on another camera, trim segment slightly if helpful, min 8s, max 16s
-          const nextEv = stations[idx + 1];
-          let segDur = STORY_SEGMENT_SEC;
-          if (nextEv && nextEv.cameraId !== ev.cameraId) {
-            const gapSec = (Date.parse(nextEv.timestamp) - eventMs) / 1000;
-            if (gapSec >= 6 && gapSec <= STORY_SEGMENT_SEC) {
-              segDur = Math.max(8, Math.round(gapSec + 2));
-            }
-          }
-          const remainingInClip = Math.max(4, matched.durationSec - matched.seekOffsetSec);
-          nextResolved[ev.id] = {
-            status: "video",
-            clipId: matched.clip.id,
-            seekOffsetSec: matched.seekOffsetSec,
-            clipDurationSec: matched.durationSec,
-            segmentDurationSec: Math.min(segDur, remainingInClip),
-          };
-        } else {
-          nextResolved[ev.id] = {
-            status: "snapshot",
-            seekOffsetSec: 0,
-            clipDurationSec: SNAPSHOT_FALLBACK_SEC,
-            segmentDurationSec: SNAPSHOT_FALLBACK_SEC,
-          };
-        }
-      });
-
-      setResolvedMap(nextResolved);
-    }
-
-    void resolveAll();
     return () => {
       cancelled = true;
     };
   }, [stations]);
+
+  // Background pre-warm for upcoming stations (i+1, i+2) so camera switches feel instant
+  useEffect(() => {
+    if (Object.keys(resolvedMap).length === 0) return;
+    const controller = new AbortController();
+
+    async function prewarmUpcoming() {
+      const upcomingIndices = [activeIndex + 1, activeIndex + 2].filter(
+        (idx) => idx < stations.length
+      );
+      for (const idx of upcomingIndices) {
+        if (controller.signal.aborted) break;
+        const st = stations[idx];
+        if (!st) continue;
+        const resolved = resolvedMap[st.id];
+        if (resolved?.status !== "video") continue;
+        const ok = await prewarmStation(resolved, idx === activeIndex + 1 ? 2 : 1, controller.signal);
+        if (ok && !controller.signal.aborted) {
+          setPreloadedIds((prev) => (prev[st.id] ? prev : { ...prev, [st.id]: true }));
+        }
+      }
+    }
+
+    // Small delay so the active station gets first priority on the network/FFmpeg queue
+    const timer = window.setTimeout(() => void prewarmUpcoming(), 350);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeIndex, resolvedMap, stations]);
 
   // Keep active filmstrip thumbnail scrolled into view
   useEffect(() => {
@@ -713,10 +633,16 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
                     {formatClockFull(st.timestamp)}
                   </span>
                 </div>
-                <div className="px-2 py-1">
+                <div className="flex items-center justify-between gap-1 px-2 py-1">
                   <div className="truncate text-[11px] font-semibold text-white">
                     {st.cameraName}
                   </div>
+                  {preloadedIds[st.id] && !isActive && (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
+                      title="Vorgeladen – startet sofort"
+                    />
+                  )}
                 </div>
               </button>
             );

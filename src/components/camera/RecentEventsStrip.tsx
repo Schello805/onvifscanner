@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, ChevronUp, Film, Layers, Play, Zap } from "lucide-react";
 import { EpisodeStoryModal } from "@/components/camera/EpisodeStoryModal";
+import { prewarmEpisode } from "@/lib/episodePreload";
 import {
   buildPlaybackDeepLink,
   groupMotionEpisodes,
@@ -260,8 +261,11 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
                     key={ep.id}
                     type="button"
                     onClick={() => setSelectedEpisode(ep)}
+                    onMouseEnter={() => void prewarmEpisode(ep)}
+                    onTouchStart={() => void prewarmEpisode(ep)}
+                    onFocus={() => void prewarmEpisode(ep)}
                     className="group/ep flex w-[232px] sm:w-[268px] shrink-0 flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950 text-left shadow-md transition hover:border-amber-400/70"
-                    title={`${ep.routeLabel} (${ep.eventCount} Ereignisse) – klicken für Details & Wiedergabe`}
+                    title={`${ep.routeLabel} (${ep.eventCount} Ereignisse) – klicken für Story-Player`}
                   >
                     {cardInner}
                   </button>
