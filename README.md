@@ -4,7 +4,12 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.26.0: Last nach Aufgaben sichtbar
+## Neu in 0.26.1: Diagnose zentral in den Einstellungen
+
+- **Einstellungen → Betriebsstatus** enthält Kamerastatus, Aufnahmeprotokoll, Bewegungsdiagnose und CPU/RAM. Die Monitorseite behält ihre kompakten REC-Anzeigen.
+- **Einstellungen → System- & Kameragesundheit** enthält die bisherigen Stream-, Verbindungs- und Codec-Informationen. Beide Bereiche verwenden den Scrollbereich der Einstellungen, ohne zusätzliches Modal.
+
+## Seit 0.26.0: Last nach Aufgaben sichtbar
 
 - Im Betriebsstatus unter **CPU & RAM** zeigt der Linux-NVR die Last seiner Prozesse nach Aufgaben. Gemeinsame Aufgaben werden nicht künstlich aufgeteilt. Die Messung läuft nur bei geöffneter Ansicht.
 - `npm run check:capture` prüft auf dem NVR den getrennten Aufnahme-Dienst, MediaMTX und aktuelle Kameraprüfungen rein lesend. Aktivierung und Grenzen: [Betriebsdokumentation](docs/STABILITY.md).

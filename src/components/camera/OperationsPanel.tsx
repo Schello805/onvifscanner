@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { CameraOperation, OperationsSnapshot } from "@/lib/operations";
 import { ResourceBreakdown } from "./ResourceBreakdown";
+import { useOperationsSnapshot } from "./useOperationsSnapshot";
 
 type Snapshot = OperationsSnapshot & { load?: { level: string; analysisFactor: number; cpuPercent: number; ramPercent: number } };
 export const recordingLabels: Record<CameraOperation["recording"], string> = {
@@ -17,50 +18,24 @@ export function OperationsPanel({
   onSnapshot,
   open,
   hideSummary = false,
+  scrollable = true,
 }: {
-  onSnapshot: (snapshot: Snapshot) => void;
+  onSnapshot?: (snapshot: Snapshot) => void;
   open?: boolean;
   hideSummary?: boolean;
+  scrollable?: boolean;
 }) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const { snapshot, unavailable } = useOperationsSnapshot(onSnapshot);
   const [tab, setTab] = useState("cameras");
   const [cameraId, setCameraId] = useState("");
-  const [unavailable, setUnavailable] = useState(false);
   const [expanded, setExpanded] = useState(Boolean(open));
-  useEffect(() => {
-    let disposed = false;
-    let pending = false;
-    let controller: AbortController | null = null;
-    const refresh = async () => {
-      if (pending || document.hidden) return;
-      pending = true;
-      controller = new AbortController();
-      const timer = window.setTimeout(() => controller?.abort(), 5000);
-      try {
-        const response = await fetch("/api/operations", { cache: "no-store", signal: controller.signal });
-        if (!response.ok) throw new Error("Status unavailable");
-        const data = await response.json() as Snapshot;
-        if (!disposed) { setSnapshot(data); onSnapshot(data); setUnavailable(false); }
-      } catch {
-        if (!disposed) {
-          setUnavailable(true);
-          onSnapshot({ checkedAt: null, cameras: {}, incidents: [], decisions: [] });
-          setSnapshot(previous => previous ? { ...previous, checkedAt: null, cameras: Object.fromEntries(Object.entries(previous.cameras).map(([id, camera]) => [id, { ...camera, checkedAt: "1970-01-01T00:00:00Z" }])) } : null);
-        }
-      }
-      finally { window.clearTimeout(timer); pending = false; }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 15000);
-    document.addEventListener("visibilitychange", refresh);
-    return () => { disposed = true; controller?.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [onSnapshot]);
   const cameras = Object.values(snapshot?.cameras || {}).sort((left, right) => left.cameraName.localeCompare(right.cameraName, "de", { numeric: true }));
   const writing = cameras.filter(camera => operationIsFresh(camera) && camera.recording === "writing").length;
   const problems = cameras.filter(camera => operationIsFresh(camera) && ["stalled", "gap", "unreadable", "storage_offline"].includes(camera.recording)).length;
 
   const panelBody = (
     <div className={`space-y-3 ${hideSummary ? "" : "border-t border-slate-800"} p-3`}>
+      {unavailable && <p role="status" className="text-amber-300">Betriebsstatus nicht aktuell. Letzte Diagnosewerte bleiben sichtbar.</p>}
       <p>REC bedeutet nachgewiesenes Dateiwachstum, nicht nur eine aktivierte Aufnahme. Die Clipprüfung dekodiert ein einzelnes Bild, nicht den gesamten Clip.</p>
       <div className="flex flex-wrap gap-2">
         <select aria-label="Diagnose nach Kamera filtern" value={cameraId} onChange={event => setCameraId(event.target.value)} className="min-h-10 rounded border border-slate-700 bg-slate-950 px-2">
@@ -68,7 +43,7 @@ export function OperationsPanel({
         </select>
         {[["cameras", "Kamerastatus"], ["incidents", "Aufnahmeprotokoll"], ["decisions", "Bewegungsdiagnose"], ["resources", "CPU & RAM"]].map(([value, label]) => <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)} className={`min-h-10 rounded border px-3 ${tab === value ? "border-cyan-500 text-cyan-200" : "border-slate-700"}`}>{label}</button>)}
       </div>
-      <div className="max-h-96 space-y-2 overflow-y-auto overscroll-contain">
+      <div className={scrollable ? "max-h-96 space-y-2 overflow-y-auto overscroll-contain" : "space-y-2"}>
         {tab === "resources" && <ResourceBreakdown active={hideSummary ? Boolean(open) : expanded} />}
         {tab === "cameras" && cameras.filter(camera => !cameraId || camera.id === cameraId).map(camera => <div key={camera.id} className="rounded border border-slate-700 p-3">
           <strong>{camera.cameraName}</strong> · {operationIsFresh(camera) ? recordingLabels[camera.recording] : "Status veraltet"}

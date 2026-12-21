@@ -30,6 +30,8 @@ import {
 import { useToast } from "./ToastProvider";
 import { useLanguage } from "./LanguageProvider";
 import { useBodyScrollLock } from "@/lib/useBodyScrollLock";
+import { OperationsPanel } from "./camera/OperationsPanel";
+import { HealthDashboardModal } from "./camera/HealthDashboardModal";
 
 function urlBase64ToUint8Array(base64String: string) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -64,7 +66,7 @@ type SettingsData = {
   offsiteBackupPassword?: string;
 };
 
-type TabType = "general" | "notifications" | "security" | "backup";
+type TabType = "general" | "notifications" | "security" | "backup" | "operations" | "health";
 
 const COMMON_TIMEZONES = [
   { value: "Europe/Berlin", label: "Europe/Berlin (Deutschland, Österreich, Schweiz - MEZ/MESZ)" },
@@ -674,6 +676,12 @@ export function SettingsModal({
             <Database className="w-4 h-4" />
             <span>{t("Backup", "Backup")}</span>
           </button>
+          {([["operations", "Betriebsstatus", "Operations"], ["health", "System- & Kameragesundheit", "System & camera health"]] as const).map(([value, german, english]) => (
+            <button key={value} type="button" onClick={() => setActiveTab(value)} aria-pressed={activeTab === value}
+              className={`flex min-h-11 shrink-0 items-center rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${activeTab === value ? "bg-indigo-600 text-white" : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"}`}>
+              {t(german, english)}
+            </button>
+          ))}
         </div>
 
         {/* Content Area */}
@@ -685,6 +693,8 @@ export function SettingsModal({
             </div>
           ) : (
             <div className="space-y-6">
+              {activeTab === "operations" && <section aria-label="Betriebsstatus"><h3 className="mb-3 text-lg font-semibold">{t("Betriebsstatus", "Operations")}</h3><OperationsPanel open hideSummary scrollable={false} /></section>}
+              {activeTab === "health" && <HealthDashboardModal isOpen embedded />}
               {/* ───────────────── TAB: GENERAL (Sprache, Zeitzone, Cleanup) ───────────────── */}
               {activeTab === "general" && (
                 <div className="space-y-6 animate-in fade-in duration-200">
@@ -1530,9 +1540,9 @@ export function SettingsModal({
               className="btn btn-sm btn-ghost text-slate-400 hover:text-white rounded-xl"
               onClick={onClose}
             >
-              {t("Abbrechen", "Cancel")}
+              {activeTab === "operations" || activeTab === "health" ? t("Schließen", "Close") : t("Abbrechen", "Cancel")}
             </button>
-            <button
+            {activeTab !== "operations" && activeTab !== "health" && <button
               type="button"
               className="btn btn-sm bg-indigo-600 hover:bg-indigo-500 text-white border-none min-w-[130px] rounded-xl font-semibold shadow-lg shadow-indigo-600/30 gap-2"
               onClick={handleSave}
@@ -1546,7 +1556,7 @@ export function SettingsModal({
                   {t("Speichern", "Save")}
                 </>
               )}
-            </button>
+            </button>}
           </div>
         </div>
       </div>

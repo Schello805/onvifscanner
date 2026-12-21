@@ -47,6 +47,8 @@ Die optionale automatische Netzwerksuche verwendet weiterhin die Web-API und kan
 
 ## Lastmessung und Prüfung des getrennten Betriebs (0.26.0)
 
+Seit 0.26.1 liegen alle folgenden Diagnoseansichten unter **Einstellungen → Betriebsstatus**. Die Stream- und Verbindungsübersicht liegt unter **Einstellungen → System- & Kameragesundheit**, nicht mehr als eigener Menüknopf oder zusätzliches Modal. Die Monitorseite behält ihre kompakten, weiterhin aktualisierten REC-Nachweise.
+
 Unter Betriebsstatus → **CPU & RAM** erscheint die Linux-Prozessaufteilung. Sie wird nur bei geöffneter Registerkarte und sichtbarer Seite alle fünf Sekunden abgefragt; gleichzeitige Anfragen teilen einen gecachten Messzyklus. Die erste CPU-Messung benötigt zwei Stichproben. CPU bezieht sich auf verfügbare CPU-Kapazität, einschließlich lesbarer cgroup-v2-Limits. RSS-Summen zählen geteilte Seiten möglicherweise mehrfach und entsprechen nicht der gesamten Host-RAM-Anzeige im Footer. Kurzlebige Prozesse zwischen Messungen können fehlen. Ohne lesbares `/proc` wird keine scheinpräzise Aufteilung angezeigt.
 
 Nur der Webprozess, der anhand Arbeitsverzeichnis und Skript geprüfte Capture-Prozess und ihre Kinder werden berücksichtigt. Kommandozeilen, RTSP-Adressen und Zugangsdaten verlassen den Sampler nicht. Im gemeinsamen Node-Prozess lassen sich Web und Analyse nicht ehrlich trennen; ebenso nutzt MediaMTX dieselben Ressourcen für Aufnahme und Live.

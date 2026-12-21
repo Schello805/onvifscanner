@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useWallLiveStreams } from "@/components/camera/useWallLiveStreams";
-import { OperationsPanel, operationIsFresh } from "@/components/camera/OperationsPanel";
-import type { OperationsSnapshot } from "@/lib/operations";
+import { operationIsFresh } from "@/components/camera/OperationsPanel";
+import { useOperationsSnapshot } from "@/components/camera/useOperationsSnapshot";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { loadWallData, saveWallData, type MotionRegion, type WallCamera } from "@/lib/cameraWall";
@@ -80,7 +80,6 @@ export default function CameraWallPage() {
   const [batchRecordLoading, setBatchRecordLoading] = useState(false);
   const [storageTargets, setStorageTargets] = useState<Array<{ id: string; name: string; path: string; isDefault: boolean }>>([]);
   const [storageWarnings, setStorageWarnings] = useState<string[]>([]);
-  const [operationsOpen, setOperationsOpen] = useState(false);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [activityLogOpen, setActivityLogOpen] = useState(false);
@@ -90,7 +89,7 @@ export default function CameraWallPage() {
   const [activityCameraId, setActivityCameraId] = useState("");
   const [selectedSnapshot, setSelectedSnapshot] = useState<{ url: string; title: string } | null>(null);
   const [mounted, setMounted] = useState(false);
-  const [operations, setOperations] = useState<OperationsSnapshot | null>(null);
+  const { snapshot: operations } = useOperationsSnapshot();
   const [groupModal, setGroupModal] = useState<{
     type: "rename" | "delete";
     groupName: string;
@@ -1266,35 +1265,6 @@ export default function CameraWallPage() {
                 <span className="whitespace-nowrap">Alle bei Bewegung</span>
               </button>
             ) : null}
-            {(() => {
-              const opsCams = Object.values(operations?.cameras || {});
-              const problems = opsCams.filter((c) =>
-                operationIsFresh(c) && ["stalled", "gap", "unreadable", "storage_offline"].includes(c.recording)
-              ).length;
-              return (
-                <button
-                  type="button"
-                  onClick={() => setOperationsOpen((v) => !v)}
-                  aria-expanded={operationsOpen}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition whitespace-nowrap ${
-                    operationsOpen
-                      ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
-                      : problems > 0
-                      ? "border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
-                      : "border-slate-700/80 bg-slate-900/70 text-slate-300 hover:bg-slate-800 hover:text-white"
-                  }`}
-                  title="Betriebsstatus & Diagnose ein-/ausblenden"
-                >
-                  <span className="text-[10px]">{operationsOpen ? "▾" : "▸"}</span>
-                  <span>Betriebsstatus</span>
-                  {problems > 0 && (
-                    <span className="rounded bg-amber-500/30 px-1 text-[10px] font-bold text-amber-200">
-                      {problems} prüfen
-                    </span>
-                  )}
-                </button>
-              );
-            })()}
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
@@ -1403,7 +1373,6 @@ export default function CameraWallPage() {
             )}
           </div>
         </div>
-        <OperationsPanel onSnapshot={setOperations} open={operationsOpen} hideSummary />
       </div>
 
       {isFullscreen || mobileFocusMode ? (

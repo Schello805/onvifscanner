@@ -80,9 +80,11 @@ function formatLastSeenAgo(iso?: string | null): string {
 export function HealthDashboardModal({
   isOpen,
   onClose,
+  embedded = false,
 }: {
   isOpen: boolean;
-  onClose: () => void;
+  onClose?: () => void;
+  embedded?: boolean;
 }) {
   const [data, setData] = useState<HealthResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -143,17 +145,18 @@ export function HealthDashboardModal({
 
   return (
     <div
-      className="fixed inset-0 z-[100020] flex items-center justify-center bg-black/80 px-2.5 pt-[max(3rem,calc(env(safe-area-inset-top,0px)+0.75rem))] pb-[max(0.75rem,calc(env(safe-area-inset-bottom,0px)+0.5rem))] backdrop-blur-md sm:p-5"
-      role="dialog"
-      aria-modal="true"
+      className={embedded ? "w-full" : "fixed inset-0 z-[100020] flex items-center justify-center bg-black/80 px-2.5 pt-[max(3rem,calc(env(safe-area-inset-top,0px)+0.75rem))] pb-[max(0.75rem,calc(env(safe-area-inset-bottom,0px)+0.5rem))] backdrop-blur-md sm:p-5"}
+      role={embedded ? "region" : "dialog"}
+      aria-label="System- und Kameragesundheit"
+      aria-modal={embedded ? undefined : true}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!embedded && e.target === e.currentTarget) onClose?.();
       }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!embedded && e.target === e.currentTarget) onClose?.();
       }}
     >
-      <div className="flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950 shadow-2xl sm:max-h-[calc(100dvh-2.5rem)]">
+      <div className={`flex w-full flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950 ${embedded ? "" : "max-h-[88dvh] max-w-4xl shadow-2xl sm:max-h-[calc(100dvh-2.5rem)]"}`}>
         {/* Header */}
         <header className="flex shrink-0 items-center justify-between border-b border-white/10 bg-slate-900/90 px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -179,14 +182,14 @@ export function HealthDashboardModal({
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-emerald-400" : ""}`} />
             </button>
-            <button
+            {!embedded && <button
               type="button"
               onClick={onClose}
               className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
               title="Schließen"
             >
               <X className="h-5 w-5" />
-            </button>
+            </button>}
           </div>
         </header>
 
@@ -316,7 +319,7 @@ export function HealthDashboardModal({
         </div>
 
         {/* Camera List (clean, fade-safe scrolling without top clipping) */}
-        <div className="flex-1 overflow-y-auto px-3.5 py-3 sm:px-5 sm:py-3.5 space-y-2">
+        <div className={`${embedded ? "" : "flex-1 overflow-y-auto"} px-3.5 py-3 sm:px-5 sm:py-3.5 space-y-2`}>
           {filteredCameras.length === 0 ? (
             <div className="py-12 text-center text-sm text-slate-400">
               {filter === "issues"
