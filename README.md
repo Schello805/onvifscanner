@@ -4,7 +4,13 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.26.1: Diagnose zentral in den Einstellungen
+## Neu in 0.27.0: Eigene Einstellungsseite
+
+- Das Zahnrad öffnet jetzt **`/einstellungen`**, kein Modal mehr. Desktop: seitliches Menü mit Symbolen und Beschreibungen; Smartphone: kompakte Bereichsauswahl und normales Seitenscrollen.
+- Alle sechs Bereiche bleiben erhalten. Direkte Links wie `/einstellungen#operations` und `/einstellungen#health` funktionieren auch nach Neuladen und mit Browser-Zurück.
+- Speichern bestätigt Änderungen direkt auf der Seite. Diagnoseabfragen laufen weiterhin nur im ausgewählten Bereich; der Einstellungs-Code wird nicht mehr dauerhaft im Hauptmenü mitgeführt.
+
+## Seit 0.26.1: Diagnose zentral in den Einstellungen
 
 - **Einstellungen → Betriebsstatus** enthält Kamerastatus, Aufnahmeprotokoll, Bewegungsdiagnose und CPU/RAM. Die Monitorseite behält ihre kompakten REC-Anzeigen.
 - **Einstellungen → System- & Kameragesundheit** enthält die bisherigen Stream-, Verbindungs- und Codec-Informationen. Beide Bereiche verwenden den Scrollbereich der Einstellungen, ohne zusätzliches Modal.

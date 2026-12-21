@@ -12,7 +12,6 @@ import {
   ExternalLink,
   Settings,
 } from "lucide-react";
-import { SettingsModal } from "./SettingsModal";
 import { useLanguage } from "./LanguageProvider";
 
 type NavItem = {
@@ -105,7 +104,6 @@ export function Navigation({
 }: NavigationProps) {
   const pathname = usePathname();
   const { lang, t } = useLanguage();
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [recordingCount, setRecordingCount] = useState<number>(0);
 
@@ -225,13 +223,15 @@ export function Navigation({
               );
             })}
             <div className="w-px h-6 bg-white/10 mx-1"></div>
-            <button
-              onClick={() => setIsSettingsOpen(true)}
+            <Link
+              href="/einstellungen"
+              aria-current={pathname === "/einstellungen" ? "page" : undefined}
+              aria-label={t("Einstellungen", "Settings")}
               className="group relative flex items-center justify-center rounded-xl px-3.5 py-2 text-slate-300 hover:bg-white/5 hover:text-white border border-transparent transition-all duration-200"
               title={t("Einstellungen", "Settings")}
             >
               <Settings className="h-4 w-4 transition-transform group-hover:rotate-90 text-slate-400 group-hover:text-slate-200" />
-            </button>
+            </Link>
           </nav>
 
           {/* Header Right Actions */}
@@ -249,14 +249,14 @@ export function Navigation({
             </a>
 
             {/* Mobile Settings Button */}
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
+            <Link
+              href="/einstellungen"
+              aria-current={pathname === "/einstellungen" ? "page" : undefined}
               className="inline-flex md:hidden items-center justify-center rounded-xl border border-white/10 bg-white/5 p-2 text-slate-300 transition-colors hover:bg-white/10 hover:text-white active:scale-95"
               aria-label={t("Einstellungen", "Settings")}
             >
               <Settings className="h-5 w-5" />
-            </button>
+            </Link>
 
           </div>
         </div>
@@ -320,11 +320,6 @@ export function Navigation({
         </nav>
       )}
 
-      {/* Settings Modal */}
-      <SettingsModal 
-        isOpen={isSettingsOpen} 
-        onClose={() => setIsSettingsOpen(false)} 
-      />
 
     </>
   );

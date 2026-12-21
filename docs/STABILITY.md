@@ -47,6 +47,8 @@ Die optionale automatische Netzwerksuche verwendet weiterhin die Web-API und kan
 
 ## Lastmessung und Prüfung des getrennten Betriebs (0.26.0)
 
+Ab 0.27.0 ist die Einstellung eine normale Seite unter `/einstellungen`. Das Menü führt zu Allgemein, Benachrichtigungen, Sicherheit, Backup, Betriebsstatus und Kameragesundheit. Direkte Links auf `#operations` und `#health` bleiben beim Neuladen erhalten. Es gibt keine modale Scrollsperre; auf dem Smartphone wird der Bereich über eine native Auswahl gewechselt. Diagnose-Polling endet beim Bereichswechsel oder Verlassen der Seite.
+
 Seit 0.26.1 liegen alle folgenden Diagnoseansichten unter **Einstellungen → Betriebsstatus**. Die Stream- und Verbindungsübersicht liegt unter **Einstellungen → System- & Kameragesundheit**, nicht mehr als eigener Menüknopf oder zusätzliches Modal. Die Monitorseite behält ihre kompakten, weiterhin aktualisierten REC-Nachweise.
 
 Unter Betriebsstatus → **CPU & RAM** erscheint die Linux-Prozessaufteilung. Sie wird nur bei geöffneter Registerkarte und sichtbarer Seite alle fünf Sekunden abgefragt; gleichzeitige Anfragen teilen einen gecachten Messzyklus. Die erste CPU-Messung benötigt zwei Stichproben. CPU bezieht sich auf verfügbare CPU-Kapazität, einschließlich lesbarer cgroup-v2-Limits. RSS-Summen zählen geteilte Seiten möglicherweise mehrfach und entsprechen nicht der gesamten Host-RAM-Anzeige im Footer. Kurzlebige Prozesse zwischen Messungen können fehlen. Ohne lesbares `/proc` wird keine scheinpräzise Aufteilung angezeigt.

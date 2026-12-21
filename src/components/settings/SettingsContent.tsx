@@ -22,16 +22,15 @@ import {
   Database,
   FileJson,
   AlertTriangle,
-  Globe,
   Clock,
   Sparkles,
   Cloud,
 } from "lucide-react";
-import { useToast } from "./ToastProvider";
-import { useLanguage } from "./LanguageProvider";
-import { useBodyScrollLock } from "@/lib/useBodyScrollLock";
-import { OperationsPanel } from "./camera/OperationsPanel";
-import { HealthDashboardModal } from "./camera/HealthDashboardModal";
+import { useToast } from "../ToastProvider";
+import { useLanguage } from "../LanguageProvider";
+import { OperationsPanel } from "../camera/OperationsPanel";
+import { HealthDashboardModal } from "../camera/HealthDashboardModal";
+import { SettingsNavigation, settingsSections, type SettingsSection } from "./SettingsNavigation";
 
 function urlBase64ToUint8Array(base64String: string) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -66,8 +65,6 @@ type SettingsData = {
   offsiteBackupPassword?: string;
 };
 
-type TabType = "general" | "notifications" | "security" | "backup" | "operations" | "health";
-
 const COMMON_TIMEZONES = [
   { value: "Europe/Berlin", label: "Europe/Berlin (Deutschland, Österreich, Schweiz - MEZ/MESZ)" },
   { value: "Europe/Vienna", label: "Europe/Vienna (Wien, Österreich)" },
@@ -89,16 +86,10 @@ const COMMON_TIMEZONES = [
   { value: "Australia/Sydney", label: "Australia/Sydney (Sydney, Australien)" },
 ];
 
-export function SettingsModal({
-  isOpen,
-  onClose,
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-}) {
+export function SettingsContent() {
   const { toast } = useToast();
   const { lang, setLang, t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<TabType>("general");
+  const [activeTab, setActiveTab] = useState<SettingsSection>("general");
   const [data, setData] = useState<SettingsData>({
     ntfyTopic: "",
     ntfyServer: "",
@@ -145,11 +136,23 @@ export function SettingsModal({
   const [isRestoring, setIsRestoring] = useState(false);
   const [isDownloadingBackup, setIsDownloadingBackup] = useState(false);
 
-  useBodyScrollLock(isOpen);
+  useEffect(() => {
+    const syncSection = () => {
+      const section = window.location.hash.slice(1);
+      setActiveTab(settingsSections.find(item => item.id === section)?.id || "general");
+    };
+    syncSection();
+    window.addEventListener("hashchange", syncSection);
+    return () => window.removeEventListener("hashchange", syncSection);
+  }, []);
+
+  const selectSection = (section: SettingsSection) => {
+    setActiveTab(section);
+    window.location.hash = section;
+  };
 
   // Live ticking clock in selected timezone
   useEffect(() => {
-    if (!isOpen) return;
     const updateClock = () => {
       try {
         const tz = data.timezone || "Europe/Berlin";
@@ -167,7 +170,7 @@ export function SettingsModal({
     updateClock();
     const interval = setInterval(updateClock, 1000);
     return () => clearInterval(interval);
-  }, [data.timezone, isOpen, lang]);
+  }, [data.timezone, lang]);
 
   const checkPushStatus = useCallback(async () => {
     if (typeof window === "undefined") return;
@@ -243,11 +246,9 @@ export function SettingsModal({
   }, [toast, t]);
 
   useEffect(() => {
-    if (isOpen) {
-      void loadSettings();
-      void checkPushStatus();
-    }
-  }, [isOpen, loadSettings, checkPushStatus]);
+    void loadSettings();
+    void checkPushStatus();
+  }, [loadSettings, checkPushStatus]);
 
   async function handleSave() {
     setIsSaving(true);
@@ -277,7 +278,7 @@ export function SettingsModal({
       if (!res.ok) throw new Error("Failed to save");
       window.dispatchEvent(new CustomEvent("onvifscanner:auth-changed"));
       toast.success(t("Einstellungen gespeichert!", "Settings saved!"));
-      onClose();
+      await loadSettings();
     } catch {
       toast.error(t("Fehler beim Speichern.", "Failed to save."));
     } finally {
@@ -288,7 +289,6 @@ export function SettingsModal({
   async function handleLogout() {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-      onClose();
       window.dispatchEvent(new CustomEvent("onvifscanner:auth-changed"));
       toast.success(t("Sitzung gesperrt.", "Session locked."));
     } catch {
@@ -573,119 +573,40 @@ export function SettingsModal({
     }
   }
 
-  if (!isOpen) return null;
-
-  const hasActiveNotifications = Boolean(
-    isSubscribed || (data.telegramEnabled && data.telegramBotToken && data.telegramChatId) || data.ntfyTopic
-  );
+  const currentSection = settingsSections.find(section => section.id === activeTab) || settingsSections[0];
 
   return (
-    <div className="fixed inset-0 z-[999] flex items-center justify-center px-3 pt-[max(3.5rem,calc(env(safe-area-inset-top,0px)+1rem))] pb-[max(1rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] sm:p-5">
-      {/* Backdrop */}
-      <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-md animate-in fade-in" onClick={onClose} />
-
-      {/* Modal Container */}
-      <div className="relative flex max-h-[82dvh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-slate-900 border border-slate-700/70 shadow-2xl animate-in zoom-in-95 fade-in slide-in-from-bottom-4 sm:max-h-[calc(100dvh-3rem)]">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4 bg-slate-900/90">
+    <div className="mx-auto w-full max-w-[1440px] space-y-5 pb-6 sm:space-y-7" data-pull-to-refresh-ignore="true">
+        <header className="flex items-center justify-between rounded-2xl border border-slate-800 bg-gradient-to-r from-indigo-950/50 via-slate-900/70 to-slate-900/40 px-4 py-5 sm:px-6 sm:py-7">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-indigo-500/15 text-indigo-400 rounded-2xl border border-indigo-500/20 shadow-inner">
               <Settings2 className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-100 tracking-tight flex items-center gap-2">
+              <h1 className="text-xl font-bold text-slate-100 tracking-tight flex items-center gap-2 sm:text-2xl">
                 {t("Einstellungen", "Settings")}
                 <span className="text-[10px] uppercase font-semibold text-indigo-400 px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20">
                   NVR
                 </span>
-              </h2>
-              <p className="text-xs text-slate-400 hidden sm:block">
+              </h1>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400 sm:text-sm">
                 {t(
-                  "Sprache, Zeitzone, Benachrichtigungen & Sicherheit",
-                  "Language, timezone, notifications & security"
+                  "Dein NVR. Alle Einstellungen und Diagnosen an einem Ort.",
+                  "Your NVR. All settings and diagnostics in one place."
                 )}
               </p>
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="rounded-xl p-2 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition-colors"
-            aria-label={t("Schließen", "Close")}
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Tab Navigation Bar */}
-        <div className="flex items-center gap-1.5 px-4 sm:px-6 py-2.5 border-b border-slate-800/80 bg-slate-950/50 overflow-x-auto no-scrollbar">
-          <button
-            type="button"
-            onClick={() => setActiveTab("general")}
-            className={`group flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 ${
-              activeTab === "general"
-                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
-                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-            }`}
-          >
-            <Globe className="w-4 h-4" />
-            <span>{t("Allgemein", "General")}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("notifications")}
-            className={`group flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 ${
-              activeTab === "notifications"
-                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
-                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-            }`}
-          >
-            <Bell className="w-4 h-4" />
-            <span>{t("Benachrichtigungen", "Notifications")}</span>
-            {hasActiveNotifications && (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("security")}
-            className={`group flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 ${
-              activeTab === "security"
-                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
-                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-            }`}
-          >
-            <Shield className="w-4 h-4" />
-            <span>{t("Sicherheit", "Security")}</span>
-            {data.authEnabled && (
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("backup")}
-            className={`group flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all shrink-0 ${
-              activeTab === "backup"
-                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
-                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-            }`}
-          >
-            <Database className="w-4 h-4" />
-            <span>{t("Backup", "Backup")}</span>
-          </button>
-          {([["operations", "Betriebsstatus", "Operations"], ["health", "System- & Kameragesundheit", "System & camera health"]] as const).map(([value, german, english]) => (
-            <button key={value} type="button" onClick={() => setActiveTab(value)} aria-pressed={activeTab === value}
-              className={`flex min-h-11 shrink-0 items-center rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${activeTab === value ? "bg-indigo-600 text-white" : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"}`}>
-              {t(german, english)}
-            </button>
-          ))}
-        </div>
-
-        {/* Content Area */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6 bg-slate-900/60">
+        </header>
+      <div className="grid items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)] lg:gap-7">
+        <SettingsNavigation active={activeTab} onSelect={selectSection} />
+        <section aria-label={t("Einstellungsinhalt", "Settings content")} className="min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50">
+          <div className="border-b border-slate-800 px-4 py-4 sm:px-6">
+            <h2 className="font-semibold text-slate-100">{t(currentSection.label[0], currentSection.label[1])}</h2>
+            <p className="mt-1 text-xs text-slate-400">{t(currentSection.detail[0], currentSection.detail[1])}</p>
+          </div>
+        <div className="p-3 sm:p-6">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-20 gap-3">
               <span className="loading loading-spinner loading-lg text-indigo-500"></span>
@@ -693,7 +614,7 @@ export function SettingsModal({
             </div>
           ) : (
             <div className="space-y-6">
-              {activeTab === "operations" && <section aria-label="Betriebsstatus"><h3 className="mb-3 text-lg font-semibold">{t("Betriebsstatus", "Operations")}</h3><OperationsPanel open hideSummary scrollable={false} /></section>}
+              {activeTab === "operations" && <section aria-label="Betriebsstatus"><OperationsPanel open hideSummary scrollable={false} /></section>}
               {activeTab === "health" && <HealthDashboardModal isOpen embedded />}
               {/* ───────────────── TAB: GENERAL (Sprache, Zeitzone, Cleanup) ───────────────── */}
               {activeTab === "general" && (
@@ -1529,20 +1450,9 @@ export function SettingsModal({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between border-t border-slate-800 px-6 py-4 bg-slate-950/70">
-          <span className="text-xs text-slate-500 hidden sm:inline">
-            ONVIFscanner NVR
-          </span>
-          <div className="flex items-center gap-3 ml-auto">
+        {activeTab !== "operations" && activeTab !== "health" && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/50 px-4 py-4 sm:px-6">
+          <span className="text-xs text-slate-500">{t("Änderungen mit Speichern übernehmen.", "Apply changes by saving.")}</span>
             <button
-              type="button"
-              className="btn btn-sm btn-ghost text-slate-400 hover:text-white rounded-xl"
-              onClick={onClose}
-            >
-              {activeTab === "operations" || activeTab === "health" ? t("Schließen", "Close") : t("Abbrechen", "Cancel")}
-            </button>
-            {activeTab !== "operations" && activeTab !== "health" && <button
               type="button"
               className="btn btn-sm bg-indigo-600 hover:bg-indigo-500 text-white border-none min-w-[130px] rounded-xl font-semibold shadow-lg shadow-indigo-600/30 gap-2"
               onClick={handleSave}
@@ -1556,9 +1466,9 @@ export function SettingsModal({
                   {t("Speichern", "Save")}
                 </>
               )}
-            </button>}
-          </div>
-        </div>
+            </button>
+        </div>}
+        </section>
       </div>
     </div>
   );

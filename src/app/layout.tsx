@@ -60,6 +60,9 @@ function Footer() {
           <Link href="/nvr/storage" className="text-slate-400 hover:text-white transition-colors">
             Speicher
           </Link>
+          <Link href="/einstellungen" className="text-slate-400 hover:text-white transition-colors">
+            Einstellungen
+          </Link>
           <a
             className="text-slate-400 hover:text-white transition-colors"
             href={repoUrl}
