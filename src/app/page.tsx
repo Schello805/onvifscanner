@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useWallLiveStreams } from "@/components/camera/useWallLiveStreams";
 import { OperationsPanel, operationIsFresh } from "@/components/camera/OperationsPanel";
 import type { OperationsSnapshot } from "@/lib/operations";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
@@ -50,54 +51,8 @@ type MediaGesture = {
   moved: boolean;
 };
 
-type LicensePlateItem = string | { plate: string; knownName?: string | null; category?: string };
-
-type ActivityEvent = {
-  id: string;
-  type: "motion" | "online" | "offline";
-  cameraId: string;
-  cameraName: string;
-  cameraIp: string;
-  timestamp: string;
-  message: string;
-  imageUrl?: string | null;
-  objectDetections?: Array<{ className?: string; group?: string; score?: number }>;
-  licensePlates?: LicensePlateItem[];
-};
-
-function createCameraEditDraft(camera: WallCamera): CameraEditDraft {
-  const recordMode = normalizeRecordingMode(camera);
-  return {
-    name: camera.name,
-    snapshotUris: camera.snapshotUris.join("\n"),
-    streamUris: camera.streamUris.join("\n"),
-    username: camera.credentials?.username ?? "",
-    password: camera.credentials?.password ?? "",
-    group: camera.group ?? "",
-    overlayPosition: camera.overlayPosition ?? "top-left",
-    recordEnabled: Boolean(camera.recordEnabled),
-    recordMode,
-    recordSegmentMinutes: camera.recordSegmentMinutes || 15,
-    motionPreRollSeconds: camera.motionPreRollSeconds ?? 10,
-    motionPostRollSeconds: camera.motionPostRollSeconds ?? 30,
-    alarmCooldownSeconds: camera.alarmCooldownSeconds ?? 30,
-    motionMinAreaPercent: camera.motionMinAreaPercent ?? null,
-    motionSensitivity: camera.motionSensitivity ?? 80,
-    motionIgnoreRegions: camera.motionIgnoreRegions ?? [],
-    objectDetectionEnabled: Boolean(camera.objectDetectionEnabled),
-    objectDetectionClasses: camera.objectDetectionClasses ?? ["person", "vehicle", "animal"],
-    objectMinConfidence: camera.objectMinConfidence ?? 55,
-    licensePlateRecognitionEnabled: Boolean(camera.licensePlateRecognitionEnabled),
-    motionScheduleEnabled: recordingModeUsesSchedule(recordMode),
-    motionScheduleStart: camera.motionScheduleStart ?? "22:00",
-    motionScheduleEnd: camera.motionScheduleEnd ?? "06:00",
-    motionScheduleDays: camera.motionScheduleDays ?? [0, 1, 2, 3, 4, 5, 6],
-    motionScheduleSensitivity: camera.motionScheduleSensitivity ?? 90,
-    notificationsEnabled: Boolean(camera.notificationsEnabled),
-    storageTargetId: camera.storageTargetId || "",
-  };
-}
-
+import { createCameraEditDraft } from '@/components/camera/cameraEditDraft';
+import { CameraActivityLog, type ActivityEvent } from '@/components/camera/CameraActivityLog';
 function apiUrl(path: string): string {
   return new URL(path, window.location.origin).toString();
 }
@@ -118,13 +73,7 @@ export default function CameraWallPage() {
   const [activeCameraControlsId, setActiveCameraControlsId] = useState<string | null>(null);
   const [cameraMenuId, setCameraMenuId] = useState<string | null>(null);
   const [mediaTransform, setMediaTransform] = useState({ scale: 1, x: 0, y: 0 });
-  const [liveCameras, setLiveCameras] = useState<Set<string>>(new Set());
-  const [livePlaybackUrls, setLivePlaybackUrls] = useState<Record<string, string>>({});
-  const [liveWhepUrls, setLiveWhepUrls] = useState<Record<string, string>>({});
-  const [liveHlsUrls, setLiveHlsUrls] = useState<Record<string, string>>({});
-  const [liveQualities, setLiveQualities] = useState<Record<string, "main" | "sub">>({});
-  const [liveErrors, setLiveErrors] = useState<Record<string, string>>({});
-  const [liveLoading, setLiveLoading] = useState<Set<string>>(new Set());
+  const { liveCameras, liveLoading, liveErrors, livePlaybackUrls, liveWhepUrls, liveHlsUrls, liveQualities, liveCamerasRef, prepareLiveStream, stopLive, stopAllLive } = useWallLiveStreams();
   const [ptzPadOpen, setPtzPadOpen] = useState(false);
   const [ptzBusy, setPtzBusy] = useState(false);
   const [recordLoading, setRecordLoading] = useState<Set<string>>(new Set());
@@ -223,7 +172,7 @@ export default function CameraWallPage() {
   const objectUrlsRef = useRef<Record<string, string>>({});
   const runningRef = useRef<Set<string>>(new Set());
   const refreshRunningRef = useRef(false);
-  const liveCamerasRef = useRef<Set<string>>(new Set());
+  const liveBatchGeneration = useRef(0);
   const expandedCameraIdRef = useRef<string | null>(null);
   const prevExpandedCameraIdRef = useRef<string | null>(null);
   const initialRefreshDoneRef = useRef(false);
@@ -264,11 +213,8 @@ export default function CameraWallPage() {
   useEffect(() => () => {
     if (cameraControlsTimerRef.current !== null) window.clearTimeout(cameraControlsTimerRef.current);
     if (singleClickTimerRef.current !== null) window.clearTimeout(singleClickTimerRef.current);
+    liveBatchGeneration.current += 1;
   }, []);
-
-  useEffect(() => {
-    liveCamerasRef.current = liveCameras;
-  }, [liveCameras]);
 
   useEffect(() => {
     mediaTransformRef.current = mediaTransform;
@@ -707,7 +653,7 @@ export default function CameraWallPage() {
     } finally {
       refreshRunningRef.current = false;
     }
-  }, [loadCamera]);
+  }, [loadCamera, liveCamerasRef]);
 
   const refreshAll = useCallback(async (fresh = false) => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden" && !fresh) return;
@@ -879,13 +825,7 @@ export default function CameraWallPage() {
     const cam = cameras.find((item) => item.id === id);
     const next = cameras.filter((item) => item.id !== id);
     if (expandedCameraId === id) closeExpanded();
-    if (liveCameras.has(id)) {
-      setLiveCameras((prev) => {
-        const nextLive = new Set(prev);
-        nextLive.delete(id);
-        return nextLive;
-      });
-    }
+    stopLive(id);
     const previousSrc = objectUrlsRef.current[id];
     if (previousSrc) URL.revokeObjectURL(previousSrc);
     delete objectUrlsRef.current[id];
@@ -986,31 +926,6 @@ export default function CameraWallPage() {
     await wallRef.current?.requestFullscreen();
   }
 
-  const prepareLiveStream = useCallback(async (cameraId: string, quality: "main" | "sub") => {
-    const response = await fetch(apiUrl("/api/stream/prepare"), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cameraId, quality })
-    });
-    const result = (await response.json().catch(() => null)) as {
-      playbackUrl?: string;
-      whepUrl?: string;
-      hlsUrl?: string;
-      quality?: "main" | "sub";
-      error?: string;
-      code?: string;
-    } | null;
-    if (!response.ok || !result?.playbackUrl) {
-      throw new Error(result?.error ?? `Live-Stream konnte nicht gestartet werden (HTTP ${response.status}).`);
-    }
-    setLivePlaybackUrls((current) => ({ ...current, [cameraId]: result.playbackUrl! }));
-    setLiveWhepUrls((current) => ({ ...current, [cameraId]: result.whepUrl || "" }));
-    if (result.hlsUrl) {
-      setLiveHlsUrls((current) => ({ ...current, [cameraId]: result.hlsUrl! }));
-    }
-    setLiveQualities((current) => ({ ...current, [cameraId]: result.quality ?? quality }));
-    return result;
-  }, []);
 
   useEffect(() => {
     const previousId = prevExpandedCameraIdRef.current;
@@ -1034,7 +949,7 @@ export default function CameraWallPage() {
     } else {
       void loadCamera(cam, true, true);
     }
-  }, [expandedCameraId, cameras, liveQualities, loadCamera, prepareLiveStream]);
+  }, [expandedCameraId, cameras, liveQualities, loadCamera, prepareLiveStream, liveCamerasRef]);
 
   async function sendPtzCommand(
     cameraId: string,
@@ -1071,12 +986,7 @@ export default function CameraWallPage() {
   async function toggleLive(cameraId: string, quiet = false): Promise<boolean> {
     const cam = cameras.find((c) => c.id === cameraId);
     if (liveCameras.has(cameraId)) {
-      setLiveCameras((current) => {
-        const next = new Set(current);
-        next.delete(cameraId);
-        liveCamerasRef.current = next;
-        return next;
-      });
+      stopLive(cameraId);
       if (!quiet) toast.info(`Live-Stream für "${cam?.name || cameraId}" gestoppt.`);
       return true;
     }
@@ -1087,47 +997,39 @@ export default function CameraWallPage() {
       return false;
     }
 
-    setLiveErrors((current) => ({ ...current, [cameraId]: "" }));
-    setLiveLoading((current) => new Set(current).add(cameraId));
     try {
       const preferredQuality = expandedCameraIdRef.current === cameraId ? "main" : "sub";
       await prepareLiveStream(cameraId, preferredQuality);
-      setLiveCameras((current) => {
-        const next = new Set(current).add(cameraId);
-        liveCamerasRef.current = next;
-        return next;
-      });
       if (!quiet) toast.success(`Live-Stream für "${cam?.name || cameraId}" aktiv.`);
       return true;
     } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return false;
       const msg = error instanceof Error ? error.message : "Live-Stream konnte nicht gestartet werden.";
-      setLiveErrors((current) => ({
-        ...current,
-        [cameraId]: msg
-      }));
       if (!quiet) toast.error(msg);
       return false;
-    } finally {
-      setLiveLoading((current) => {
-        const next = new Set(current);
-        next.delete(cameraId);
-        return next;
-      });
     }
   }
 
   async function toggleAllLive() {
     const allIds = cameras.map(c => c.id);
-    const anyNotLive = allIds.some(id => !liveCameras.has(id));
+    const batch = ++liveBatchGeneration.current;
+    if (liveCameras.size > 0 || liveLoading.size > 0) {
+      stopAllLive();
+      toast.info("Alle Live-Streams gestoppt.");
+      return;
+    }
+    const anyNotLive = allIds.length > 0;
     
     if (anyNotLive) {
       const isMobile = window.matchMedia("(max-width: 639px)").matches;
       if (isMobile) {
         const maximum = 4;
         for (const id of allIds) {
+          if (batch !== liveBatchGeneration.current) return;
           if (liveCamerasRef.current.size >= maximum) break;
           if (!liveCamerasRef.current.has(id) && !liveLoading.has(id)) await toggleLive(id, true);
         }
+        if (batch !== liveBatchGeneration.current) return;
         toast.info(
           liveCamerasRef.current.size > 0
             ? `${liveCamerasRef.current.size} Live-Streams aktiv. Weitere Kameras nutzen ressourcenschonende Snapshots.`
@@ -1140,10 +1042,6 @@ export default function CameraWallPage() {
       for (const id of allIds) {
         if (!liveCameras.has(id) && !liveLoading.has(id)) void toggleLive(id, true);
       }
-    } else {
-      setLiveCameras(new Set());
-      liveCamerasRef.current = new Set();
-      toast.info("Alle Live-Streams gestoppt.");
     }
   }
 
@@ -1447,12 +1345,12 @@ export default function CameraWallPage() {
               onClick={() => void toggleAllLive()}
               disabled={cameras.length === 0}
               className={`touch-manipulation inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
-                cameras.length > 0 && cameras.every(c => liveCameras.has(c.id))
+                liveCameras.size > 0 || liveLoading.size > 0
                   ? "border border-amber-500/50 bg-amber-500/15 text-amber-200"
                   : "border border-sky-500/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
               }`}
             >
-              {cameras.length > 0 && cameras.every(c => liveCameras.has(c.id)) ? (
+              {liveCameras.size > 0 || liveLoading.size > 0 ? (
                 <>■ <span className="whitespace-nowrap">Live stoppen</span></>
               ) : (
                 <>
@@ -1735,7 +1633,6 @@ export default function CameraWallPage() {
                             event.preventDefault();
                             event.stopPropagation();
                             const nextQuality = liveQualities[camera.id] === "sub" ? "main" : "sub";
-                            setLiveLoading((prev) => new Set(prev).add(camera.id));
                             void prepareLiveStream(camera.id, nextQuality)
                               .then((res) => {
                                 const actual = res.quality ?? nextQuality;
@@ -1745,14 +1642,7 @@ export default function CameraWallPage() {
                                   toast.success(actual === "main" ? "Auf HD-Hauptstream gewechselt." : "Auf datensparenden SD-Substream gewechselt.");
                                 }
                               })
-                              .catch((err) => toast.error(err instanceof Error ? err.message : "Qualitätswechsel fehlgeschlagen."))
-                              .finally(() => {
-                                setLiveLoading((prev) => {
-                                  const copy = new Set(prev);
-                                  copy.delete(camera.id);
-                                  return copy;
-                                });
-                              });
+                              .catch((err) => toast.error(err instanceof Error ? err.message : "Qualitätswechsel fehlgeschlagen."));
                           }}
                           className={`flex h-11 min-w-11 touch-manipulation items-center justify-center rounded-lg px-2.5 font-mono text-xs font-bold shadow-lg backdrop-blur-md transition-colors disabled:opacity-60 ${
                             liveQualities[camera.id] === "sub"
@@ -2193,141 +2083,7 @@ export default function CameraWallPage() {
         </>
       )}
 
-      {activityLogOpen && mounted ? createPortal(
-        <div
-          data-pull-to-refresh-ignore="true"
-          className="fixed inset-0 z-[100010] flex items-center justify-center bg-black/80 px-3 pt-[max(3.5rem,calc(env(safe-area-inset-top,0px)+1rem))] pb-[max(1rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] backdrop-blur-md sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="activity-log-title"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setActivityLogOpen(false);
-          }}
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setActivityLogOpen(false);
-          }}
-        >
-          <section className="flex max-h-[82dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950 shadow-2xl sm:max-h-[calc(100dvh-3rem)]">
-            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-slate-900/90 px-4 py-3.5 sm:px-5">
-              <div>
-                <h2 id="activity-log-title" className="text-base font-bold text-white sm:text-lg">Kamera-Protokoll</h2>
-                <p className="text-[11px] text-slate-400">Online- und Offline-Wechsel der Kameras</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActivityLogOpen(false)}
-                  className="inline-flex min-h-9 min-w-9 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20 active:scale-95"
-                  aria-label="Protokoll schließen"
-                >
-                  <span>✕</span>
-                  <span>Schließen</span>
-                </button>
-              </div>
-            </header>
-
-            <div className="grid shrink-0 grid-cols-1 gap-2 border-b border-white/10 px-4 py-3 sm:grid-cols-[1fr_1fr_auto] sm:px-5">
-              <select
-                value={activityCameraId}
-                onChange={(event) => setActivityCameraId(event.target.value)}
-                className="glass-input rounded-lg bg-slate-900 px-3 py-2 text-xs text-white"
-                aria-label="Kamera im Protokoll filtern"
-              >
-                <option value="">Alle Kameras</option>
-                {[...cameras].sort((left, right) => left.name.localeCompare(right.name, "de", { numeric: true })).map((camera) => (
-                  <option key={camera.id} value={camera.id}>{camera.name} · {camera.ip}</option>
-                ))}
-              </select>
-              <select
-                value={activityType}
-                onChange={(event) => setActivityType(event.target.value as typeof activityType)}
-                className="glass-input rounded-lg bg-slate-900 px-3 py-2 text-xs text-white"
-                aria-label="Status im Protokoll filtern"
-              >
-                <option value="all">Alle Ereignisse (Bewegung & Status)</option>
-                <option value="motion">⚡ Nur Bewegungen</option>
-                <option value="offline">Nur Offline</option>
-                <option value="online">Nur Online</option>
-              </select>
-              <button type="button" onClick={() => void loadActivityLog()} disabled={activityLoading} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50">
-                {activityLoading ? "Lädt…" : "↻ Aktualisieren"}
-              </button>
-            </div>
-
-            <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-3 sm:p-5">
-              {activityEvents.length === 0 && !activityLoading ? (
-                <div className="rounded-xl border border-dashed border-white/15 px-5 py-10 text-center text-sm text-slate-400">
-                  Für diesen Filter sind noch keine Einträge gespeichert.
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {activityEvents.map((event) => {
-                    const appearance = event.type === "motion"
-                      ? { icon: "⚡", label: "Bewegung", color: "border-amber-500/35 bg-amber-500/15 text-amber-300" }
-                      : event.type === "offline"
-                        ? { icon: "●", label: "Offline", color: "border-rose-500/25 bg-rose-500/10 text-rose-300" }
-                        : { icon: "●", label: "Online", color: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300" };
-                    return (
-                      <article key={event.id} className="grid gap-2.5 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:grid-cols-[auto_1fr_auto_auto] sm:items-center">
-                        <span className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-bold ${appearance.color}`}>
-                          {appearance.icon} {appearance.label}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-semibold text-white">{event.cameraName}</div>
-                          <div className="truncate text-[11px] text-slate-400">{event.cameraIp} · {event.message}</div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {event.imageUrl ? (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedSnapshot({ url: event.imageUrl!, title: `${event.cameraName} · ${event.message}` })}
-                              className="group relative h-11 w-16 shrink-0 overflow-hidden rounded-lg border border-slate-700/80 bg-black/60 shadow transition hover:border-red-500"
-                              title="Schnappschuss vergrößern"
-                            >
-                              <img
-                                src={event.imageUrl}
-                                alt="Schnappschuss"
-                                className="h-full w-full object-cover transition duration-150 group-hover:scale-105"
-                              />
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition">
-                                <Maximize2 className="h-3.5 w-3.5 text-white drop-shadow" />
-                              </div>
-                            </button>
-                          ) : null}
-                          {event.type === "motion" && (
-                            <Link
-                              href={`/wiedergabe?cameraId=${encodeURIComponent(event.cameraId)}`}
-                              onClick={() => setActivityLogOpen(false)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 transition"
-                              title="Zur Wiedergabe dieser Kamera springen"
-                            >
-                              ▶ Video
-                            </Link>
-                          )}
-                        </div>
-                        <time className="whitespace-nowrap font-mono text-[11px] text-slate-400" dateTime={event.timestamp}>
-                          {new Date(event.timestamp).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" })}
-                        </time>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <footer className="shrink-0 border-t border-white/10 bg-slate-900/90 p-3 sm:hidden">
-              <button
-                type="button"
-                onClick={() => setActivityLogOpen(false)}
-                className="w-full rounded-xl border border-white/15 bg-white/10 py-2.5 text-xs font-bold text-white transition hover:bg-white/20 active:scale-[0.99]"
-              >
-                Protokoll schließen
-              </button>
-            </footer>
-          </section>
-        </div>,
-        document.body
-      ) : null}
+      {activityLogOpen && mounted ? <CameraActivityLog cameras={cameras} activityEvents={activityEvents} activityLoading={activityLoading} activityType={activityType} activityCameraId={activityCameraId} setActivityType={setActivityType} setActivityCameraId={setActivityCameraId} setActivityLogOpen={setActivityLogOpen} loadActivityLog={loadActivityLog} setSelectedSnapshot={setSelectedSnapshot} /> : null}
 
       {/* Dim backdrop when any camera menu is open */}
       {cameraMenuId && mounted ? (

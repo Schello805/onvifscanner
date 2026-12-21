@@ -44,6 +44,7 @@ jobs:
           npm run test:version:browser
           npm run test:operations:browser
           npm run test:live-start:browser
+          npm run test:wall-streams:browser
           node scripts/test-operations.js --media
 
       - name: RTSP recording and reconnect
@@ -58,3 +59,8 @@ jobs:
 
       - name: Build Next.js
         run: npm run build
+
+      - name: Headless capture and production activation
+        run: |
+          npm run test:capture-api
+          npm run test:preflight

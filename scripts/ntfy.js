@@ -58,7 +58,7 @@ async function fetchCameraImage(camera) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7_000);
   try {
-    const response = await fetch(`http://127.0.0.1:${process.env.PORT || '3000'}/api/thumbnail`, {
+    const response = await fetch(`${process.env.MONITOR_THUMBNAIL_BASE_URL || `http://127.0.0.1:${process.env.PORT || '3000'}`}/api/thumbnail`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

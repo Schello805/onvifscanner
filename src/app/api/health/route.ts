@@ -9,6 +9,7 @@ export async function GET() {
       ok: true,
       name: pkg.name,
       version: pkg.version,
+      buildId: process.env.ONVIF_BUILD_ID || null,
       uptimeSeconds: Math.round(process.uptime()),
       time: new Date().toISOString()
     },

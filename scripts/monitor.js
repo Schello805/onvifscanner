@@ -42,6 +42,7 @@ const motionRecorder = new MotionRecorder(prisma);
 const objectDetector = new ObjectDetector();
 const appPort = process.env.PORT || '3000';
 const appBaseUrl = `http://127.0.0.1:${appPort}`;
+const thumbnailBaseUrl = process.env.MONITOR_THUMBNAIL_BASE_URL || appBaseUrl;
 const motionDetectionEnabled = process.env.ENABLE_MOTION_DETECTION !== 'false';
 const objectDetectionEnabled = false;
 const motionDetectionIntervalMs = Math.max(3_000, Number(process.env.MOTION_DETECTION_INTERVAL_MS) || 5_000);
@@ -423,7 +424,7 @@ async function fetchMotionEventImage(cam, uris, options = {}) {
     const size = highRes ? Math.max(1600, Math.min(2560, motionSourceWidth * 2)) : motionSourceWidth;
     const quality = highRes ? 90 : 82;
     const timeoutMs = highRes ? 5_000 : 3_500;
-    const response = await fetch(`${appBaseUrl}/api/thumbnail`, {
+    const response = await fetch(`${thumbnailBaseUrl}/api/thumbnail`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -517,7 +518,7 @@ async function detectCameraMotion(cam) {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8_000);
-    const response = await fetch(`${appBaseUrl}/api/thumbnail`, {
+    const response = await fetch(`${thumbnailBaseUrl}/api/thumbnail`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

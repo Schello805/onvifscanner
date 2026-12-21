@@ -1,5 +1,6 @@
 // Zeitzone global auf Berlin festlegen (auch für Kindprozesse wie MediaMTX/ffmpeg)
 process.env.TZ = "Europe/Berlin";
+process.env.ONVIF_CAPTURE_ROLE = "web";
 
 // Bevorzuge IPv4 vor IPv6 (verhindert Fetch-Timeouts in Proxmox/Debian LXC ohne geroutetes IPv6)
 const dns = require("dns");
@@ -15,10 +16,6 @@ if (!process.env.DATABASE_URL) {
   process.env.DATABASE_URL = "file:" + require("path").join(__dirname, "data", "onvifscanner.db");
 }
 
-const { spawn } = require("child_process");
-const fs = require("fs");
-const path = require("path");
-const { internalRtspEnvironment } = require("./scripts/legacy-rtsp-source");
 const {
   SESSION_COOKIE_NAME,
   isAppAuthEnabled,
@@ -33,6 +30,7 @@ const port = parseInt(process.env.PORT || "3000", 10);
 
 const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
+try { process.env.ONVIF_BUILD_ID = require('node:fs').readFileSync(require('node:path').join(__dirname, process.env.NEXT_DIST_DIR || '.next', 'BUILD_ID'), 'utf8').trim(); } catch { process.env.ONVIF_BUILD_ID = 'development'; }
 
 function isLoopbackAddress(addr) {
   if (!addr) return false;
@@ -46,87 +44,13 @@ app.prepare().then(async () => {
     exec("pkill -9 -f 'ffmpeg.*playback-cache' 2>/dev/null || true");
   } catch {}
 
-  // Zeitzone aus Einstellungen laden, SQLite WAL-Pragmas setzen & Kamerasensitivität auf sichere Werte prüfen
-  try {
-    const { PrismaClient } = require("@prisma/client");
-    const { clampCameraSensitivities } = require("./scripts/reset-sensitivity");
-    const prisma = new PrismaClient();
-    try {
-      await prisma.$queryRawUnsafe("PRAGMA journal_mode = WAL;");
-      await prisma.$queryRawUnsafe("PRAGMA busy_timeout = 5000;");
-      await prisma.$queryRawUnsafe("PRAGMA synchronous = NORMAL;");
-    } catch (dbErr) {
-      console.warn("Could not set SQLite WAL pragmas:", dbErr?.message || dbErr);
-    }
-    const settings = await prisma.settings.findUnique({ where: { id: "default" } });
-    if (settings?.timezone) {
-      process.env.TZ = settings.timezone;
-    }
-    await clampCameraSensitivities(prisma);
-    await prisma.$disconnect();
-  } catch (initErr) {
-    console.warn("Server init warning:", initErr?.message || initErr);
-  }
-
-  let mediaMtx = null;
-  let mediaRestartTimer = null;
-  let mediaStarting = false;
+  await require("./scripts/runtime-settings").initializeRuntimeSettings().catch(error => console.warn("Server init warning:", error.message));
+  const externalCapture = process.env.ONVIF_CAPTURE_EXTERNAL === "true";
+  const mediaRuntime = require("./scripts/media-runtime").createMediaRuntime({ directory: __dirname });
+  let releaseCaptureOwner = null;
   let monitorController = null;
   let shuttingDown = false;
-
-  const startMediaMtx = async () => {
-    if (shuttingDown || mediaMtx || mediaStarting) return;
-    let mediamtxPath = path.join(__dirname, "mediamtx");
-    if (!fs.existsSync(mediamtxPath)) {
-      for (const candidate of ["/usr/local/bin/mediamtx", "/usr/bin/mediamtx"]) {
-        if (fs.existsSync(candidate)) {
-          mediamtxPath = candidate;
-          break;
-        }
-      }
-    }
-    if (!fs.existsSync(mediamtxPath)) {
-      console.warn("⚠️ MediaMTX nicht gefunden (weder unter ./mediamtx noch im System-PATH). Live-Streams & NVR-Aufnahme inaktiv.");
-      return;
-    }
-
-    console.log(`🚀 Starting MediaMTX (${mediamtxPath})...`);
-    const configPath = path.join(__dirname, "mediamtx.yml");
-    mediaStarting = true;
-    let mediaEnvironment;
-    try {
-      mediaEnvironment = await internalRtspEnvironment();
-    } catch {
-      mediaStarting = false;
-      console.error("Lokaler RTSP-Relay-Port konnte nicht vorbereitet werden.");
-      if (!shuttingDown) mediaRestartTimer = setTimeout(startMediaMtx, 2_000);
-      return;
-    }
-    mediaStarting = false;
-    if (shuttingDown) return;
-    mediaMtx = spawn(mediamtxPath, fs.existsSync(configPath) ? [configPath] : [], {
-      cwd: __dirname,
-      stdio: "inherit",
-      env: {
-        ...mediaEnvironment,
-        MTX_HLS: process.env.MTX_HLS ?? "yes",
-        MTX_HLSADDRESS: process.env.MTX_HLSADDRESS ?? "127.0.0.1:8888",
-        MTX_HLSVARIANT: process.env.MTX_HLSVARIANT ?? "lowLatency",
-        MTX_HLSSEGMENTCOUNT: process.env.MTX_HLSSEGMENTCOUNT ?? "3",
-        MTX_HLSSEGMENTDURATION: process.env.MTX_HLSSEGMENTDURATION ?? "1s",
-        MTX_HLSPARTDURATION: process.env.MTX_HLSPARTDURATION ?? "250ms",
-      },
-    });
-    mediaMtx.on("error", (err) => console.error("Failed to start MediaMTX:", err));
-    mediaMtx.on("exit", (code, signal) => {
-      console.log(`MediaMTX exited (${signal ?? code ?? 0})`);
-      mediaMtx = null;
-      if (!shuttingDown) {
-        mediaRestartTimer = setTimeout(startMediaMtx, 2_000);
-      }
-    });
-  };
-
+  const loadTimer = externalCapture ? setInterval(() => void require("./scripts/load-governor").sampleLoad().catch(() => undefined), 5000) : null;
   const server = createServer(async (req, res) => {
     try {
       res.setHeader("X-Content-Type-Options", "nosniff");
@@ -206,24 +130,25 @@ app.prepare().then(async () => {
     .listen(port, hostname, async () => {
       console.log(`> Ready on http://${hostname}:${port}`);
       
-      await startMediaMtx();
-
-      // Start Background Services
-      try {
-        monitorController = require("./scripts/monitor.js");
-        monitorController.startMonitor();
-      } catch (err) {
-        console.error("Failed to start background monitor:", err);
-      }
+      if (!externalCapture) {
+        try {
+          releaseCaptureOwner = require("./scripts/capture-owner").claimCaptureOwner(__dirname);
+          await mediaRuntime.start().catch(error => console.error('[MediaMTX]', error.message));
+          monitorController = require("./scripts/monitor.js");
+          monitorController.startMonitor();
+        } catch (error) {
+          console.error("Aufnahme-Dienst konnte nicht gestartet werden:", error.message);
+        }
+      } else console.log("Aufnahme und Analyse werden vom separaten Capture-Dienst übernommen.");
     });
 
   const shutdown = (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`Shutting down (${signal})...`);
-    if (mediaRestartTimer) clearTimeout(mediaRestartTimer);
-    if (mediaMtx && !mediaMtx.killed) mediaMtx.kill("SIGTERM");
-    Promise.resolve(monitorController?.stopMonitor?.()).finally(() => {
+    if (loadTimer) clearInterval(loadTimer);
+    Promise.all([mediaRuntime.stop(), monitorController?.stopMonitor?.()]).finally(() => {
+      releaseCaptureOwner?.();
       server.close(() => process.exit(0));
     });
     setTimeout(() => process.exit(1), 10_000).unref();

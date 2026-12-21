@@ -55,6 +55,16 @@ async function main() {
     assert.equal(aborted, 1);
     assert.equal(await page.evaluate(() => window.peers[2].closed), true);
     await page.evaluate(() => window.unmount());
+    hang = false;
+    const cycles = Number(process.env.SOAK_CYCLES || 20);
+    assert.ok(Number.isInteger(cycles) && cycles >= 1 && cycles <= 1000);
+    for (let cycle = 0; cycle < cycles; cycle++) {
+      const expected = await page.evaluate(() => window.peers.length + 1);
+      await page.evaluate(() => window.mount());
+      await page.waitForFunction(count => window.peers.length === count && window.peers[count - 1].answered, expected);
+      await page.evaluate(() => window.unmount());
+      await page.waitForFunction(() => window.peers.every(peer => peer.closed));
+    }
     assert.deepEqual(errors, []);
     console.log('Live browser tests passed: ontrack alone does not cancel startup deadline, bounded HLS fallback, successful playing keeps WebRTC and sessions close on unmount.');
   } finally { await browser?.close(); if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } }

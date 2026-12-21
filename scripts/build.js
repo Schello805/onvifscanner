@@ -35,7 +35,14 @@ function runNext(directory, envOverrides = {}) {
       process.off('SIGTERM', interrupt);
     };
     child.once('error', error => { cleanup(); reject(error); });
-    child.once('close', code => { cleanup(); resolve(code ?? 1); });
+    child.once('close', async code => {
+      cleanup();
+      if (code !== 0) { resolve(code ?? 1); return; }
+      try {
+        await require('./compile-capture-api').compileCaptureApi(directory, envOverrides.NEXT_DIST_DIR || process.env.NEXT_DIST_DIR || '.next');
+        resolve(0);
+      } catch (error) { reject(error); }
+    });
   });
 }
 

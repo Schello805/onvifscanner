@@ -37,6 +37,7 @@ if [[ -f "/etc/systemd/system/onvifscanner.service" && "${PROJECT_DIR}" == "/opt
   if [[ -f "${SCRIPT_DIR}/debian-lxc/update.sh" ]]; then
     log_info "Erkannt: Debian/Proxmox LXC System-Installation (/opt/onvifscanner)."
     log_step "Führe Debian-LXC Update-Skript aus…"
+    export TARGET_VERSION="${1:-${TARGET_VERSION:-}}"
     exec bash "${SCRIPT_DIR}/debian-lxc/update.sh"
   fi
 fi
@@ -64,17 +65,10 @@ if ! git diff-index --quiet HEAD -- 2>/dev/null; then
   git stash push -m "Auto-stash vor update.sh ($(date +%Y-%m-%d_%H-%M-%S))" || true
 fi
 
-# 4b. Backup SQLite database before touching code
-if [[ -f "data/onvifscanner.db" ]]; then
-  log_step "Erstelle automatisches DB-Backup vor Update/Rollback..."
-  cp data/onvifscanner.db data/onvifscanner.db.backup-pre-update || true
-  cp data/onvifscanner.db "data/onvifscanner.db.backup-$(date +%Y%m%d_%H%M%S)" || true
-  ls -1t data/onvifscanner.db.backup-[0-9]* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/null || true
-fi
-
 # 5. Pull latest changes or checkout requested version from GitHub
 STATE_DIR="data/.update-state"
 mkdir -p "$STATE_DIR"
+ORIGINAL_COMMIT="$(git rev-parse HEAD)"
 log_step "Lade Änderungen von GitHub herunter…"
 if [[ -n "$TARGET_VERSION" ]]; then
   git fetch --tags --prune origin
@@ -94,6 +88,22 @@ fi
 
 NEW_COMMIT="$(git rev-parse --short HEAD)"
 log_ok "Projekt aktualisiert auf Commit / Tag: ${NEW_COMMIT}"
+source "$PROJECT_DIR/scripts/update-safety.sh"
+CAPTURE_STOPPED=false
+update_stop_services() {
+  if [[ "${RESTART_SYSTEMD:-false}" == "true" ]]; then run_systemctl stop onvifscanner.service; fi
+  if [[ "${RESTART_PM2:-false}" == "true" ]]; then pm2 stop onvifscanner; fi
+  if [[ "$CAPTURE_STOPPED" == "true" ]]; then run_systemctl stop onvifscanner-capture.service; fi
+}
+update_start_services() {
+  if [[ "$CAPTURE_STOPPED" == "true" ]]; then run_systemctl start onvifscanner-capture.service; fi
+  if [[ "${RESTART_SYSTEMD:-false}" == "true" ]]; then run_systemctl start onvifscanner.service; fi
+  if [[ "${RESTART_PM2:-false}" == "true" ]]; then pm2 restart onvifscanner; fi
+}
+transaction_begin "$ORIGINAL_COMMIT"
+trap transaction_recover EXIT
+transaction_database_backup
+transaction_run assert-schema
 
 # 6. Check dependency & schema hashes before stopping services
 DEP_HASH=""
@@ -147,6 +157,7 @@ if command -v pm2 >/dev/null 2>&1 && pm2 describe onvifscanner >/dev/null 2>&1; 
   PM2_ACTIVE=true
   RESTART_PM2=true
 fi
+if [[ "$SYSTEMD_ACTIVE" == "false" && "$PM2_ACTIVE" == "false" ]]; then transaction_run assert-offline; fi
 
 # Only stop before build if dependencies or DB schema changed; otherwise stage build online!
 STAGE_ONLINE=false
@@ -160,6 +171,10 @@ else
   if [[ "$PM2_ACTIVE" == "true" ]]; then
     log_warn "Stoppe PM2-Prozess vor Paketinstallation/Schema-Update…"
     pm2 stop onvifscanner
+  fi
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet onvifscanner-capture.service; then
+    CAPTURE_STOPPED=true
+    run_systemctl stop onvifscanner-capture.service
   fi
 fi
 
@@ -185,7 +200,7 @@ elif [[ "$NEEDS_SCHEMA" == "false" ]]; then
 else
   log_step "Aktualisiere Datenbank-Schema..."
   npx prisma generate
-  npx prisma db push --accept-data-loss || true
+  npx prisma db push
   [[ -n "$SCHEMA_HASH" ]] && printf '%s\n' "$SCHEMA_HASH" >"$SCHEMA_MARKER"
   log_ok "Datenbank-Schema aktualisiert."
 fi
@@ -193,22 +208,23 @@ fi
 # 8. Build Next.js Application
 if [[ "$STAGE_ONLINE" == "true" ]]; then
   log_step "Erstelle Next.js Production Build im Hintergrund (ohne Ausfallzeit)…"
-  NEXT_SKIP_BUILD_CHECKS=true BUILD_STAGE_ONLY=true npm run build
+  NEXT_SKIP_BUILD_CHECKS=false BUILD_STAGE_ONLY=true npm run build
+  transaction_run preflight .next-staging
   if [[ "$SYSTEMD_ACTIVE" == "true" ]]; then
     run_systemctl stop onvifscanner.service
   fi
   if [[ "$PM2_ACTIVE" == "true" ]]; then
     pm2 stop onvifscanner
   fi
-  rm -rf .next-prev
-  [[ -d ".next" ]] && mv .next .next-prev
-  mv .next-staging .next
-  rm -rf .next-prev
+  transaction_run activate
 else
   log_step "Erstelle Next.js Production Build…"
-  NEXT_SKIP_BUILD_CHECKS=true npm run build
+  transaction_run preserve
+  NEXT_SKIP_BUILD_CHECKS=false npm run build
+  transaction_run preflight .next
 fi
 log_ok "Build erfolgreich abgeschlossen."
+if [[ "$CAPTURE_STOPPED" == "true" ]]; then run_systemctl start onvifscanner-capture.service; fi
 
 # 8. Restart background service if systemd is present
 if [[ "$RESTART_SYSTEMD" == "true" ]]; then
@@ -226,7 +242,18 @@ if [[ "$RESTART_PM2" == "true" ]]; then
   log_ok "PM2 Prozess neu gestartet."
 fi
 
+if [[ "$RESTART_SYSTEMD" == "true" || "$RESTART_PM2" == "true" ]]; then
+  transaction_run health
+  transaction_run commit
+  UPDATE_RESULT="Update geprüft und abgeschlossen"
+else
+  log_warn "Build vorbereitet, aber kein Dienst wurde gestartet. Nach manuellem Start: node data/.update-state/tools/transaction.cjs health && node data/.update-state/tools/transaction.cjs commit"
+  UPDATE_RESULT="Build vorbereitet; Aktivierung noch nicht geprüft"
+fi
+UPDATE_TRANSACTION_ACTIVE=false
+trap - EXIT
+
 echo ""
 echo -e "${C_GREEN}${C_BOLD}======================================================${C_RESET}"
-echo -e "${C_GREEN}${C_BOLD}  Update erfolgreich abgeschlossen! (Commit: ${NEW_COMMIT})  ${C_RESET}"
+echo -e "${C_GREEN}${C_BOLD}  ${UPDATE_RESULT} (Commit: ${NEW_COMMIT})  ${C_RESET}"
 echo -e "${C_GREEN}${C_BOLD}======================================================${C_RESET}"

@@ -1,0 +1,40 @@
+name: Extended stability checks
+on:
+  workflow_dispatch:
+    inputs:
+      recording_seconds:
+        description: Continuous recording duration (7–900 seconds)
+        default: "120"
+        required: true
+      cycles:
+        description: Browser and analysis cycles (1–1000)
+        default: "100"
+        required: true
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SOAK_CYCLES: ${{ inputs.cycles }}
+      RTSP_SOAK_SECONDS: ${{ inputs.recording_seconds }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci && npx prisma generate
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npx playwright install --with-deps chromium
+          curl -fL https://github.com/bluenviron/mediamtx/releases/download/v1.9.0/mediamtx_v1.9.0_linux_amd64.tar.gz -o "$RUNNER_TEMP/mediamtx.tar.gz"
+          tar -xzf "$RUNNER_TEMP/mediamtx.tar.gz" -C "$RUNNER_TEMP" mediamtx
+      - run: npm test && npm run build
+      - run: |
+          npm run test:capture-api
+          npm run test:live-start:browser
+          npm run test:wall-streams:browser
+          npm run test:playback:browser
+          npm run test:preflight
+          MEDIAMTX_BIN="$RUNNER_TEMP/mediamtx" npm run test:recording:rtsp

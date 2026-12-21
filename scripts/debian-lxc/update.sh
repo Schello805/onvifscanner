@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Sicherer Exit-Trap: Falls der Update-Vorgang abbricht, onvifscanner.service reaktivieren
-on_update_error() {
-  local exit_code=$?
-  if [[ $exit_code -ne 0 ]]; then
-    echo "[ERROR] Update-Vorgang fehlgeschlagen (Code: $exit_code). Starte onvifscanner.service wieder..." >&2
-    systemctl start onvifscanner.service 2>/dev/null || true
-  fi
-}
-trap on_update_error EXIT
 
 APP_DIR="${APP_DIR:-/opt/onvifscanner}"
 APP_USER="${APP_USER:-onvifscanner}"
@@ -67,15 +58,6 @@ if [[ "${major:-0}" -lt 20 ]]; then
     > /etc/apt/sources.list.d/nodesource.list
   apt-get update -y
   apt-get install -y --no-install-recommends nodejs
-fi
-
-# Automatic pre-update database backup
-if [[ -f "$APP_DIR/data/onvifscanner.db" ]]; then
-  echo "Erstelle Sicherheits-Backup der Datenbank..."
-  cp "$APP_DIR/data/onvifscanner.db" "$APP_DIR/data/onvifscanner.db.backup-pre-update" || true
-  cp "$APP_DIR/data/onvifscanner.db" "$APP_DIR/data/onvifscanner.db.backup-$(date +%Y%m%d_%H%M%S)" || true
-  # Keep only 5 most recent timestamped backups
-  ls -1t "$APP_DIR/data"/onvifscanner.db.backup-[0-9]* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/null || true
 fi
 
 # Fast ownership fix: skip data/recordings and node_modules (can contain 100k+ files on NAS/bind mounts!)
@@ -179,10 +161,25 @@ if [[ -f "$ENV_FILE" ]] && ! grep -q '^TZ=' "$ENV_FILE"; then
   echo "Configured TZ=Europe/Berlin in $ENV_FILE."
 fi
 
-if [[ -n "$previous_commit" && "$previous_commit" == "$current_commit" && "$FORCE_REBUILD" != "true" && "$ENV_CHANGED" != "true" && -f "$APP_DIR/.next/BUILD_ID" && -x "$APP_DIR/mediamtx" ]] && systemctl is-active --quiet onvifscanner.service; then
-  echo "ONVIFscanner ist bereits aktuell; Build und Neustart werden übersprungen."
+source "$APP_DIR/scripts/update-safety.sh"
+CAPTURE_STOPPED=false
+update_stop_services() {
+  systemctl stop onvifscanner.service
+  if [[ "$CAPTURE_STOPPED" == "true" ]]; then systemctl stop onvifscanner-capture.service; fi
+}
+update_start_services() {
+  if [[ "$CAPTURE_STOPPED" == "true" ]]; then systemctl start onvifscanner-capture.service; fi
+  systemctl reset-failed onvifscanner.service || true
+  systemctl start onvifscanner.service
+}
+if [[ -n "$previous_commit" && "$previous_commit" == "$current_commit" && "$FORCE_REBUILD" != "true" && "$ENV_CHANGED" != "true" && -f "$APP_DIR/.next/BUILD_ID" && -x "$APP_DIR/mediamtx" ]] && systemctl is-active --quiet onvifscanner.service && transaction_is_current "$current_commit"; then
+  echo "ONVIFscanner läuft nachweislich mit dem aktuellen Build; Build und Neustart werden übersprungen."
   exit 0
 fi
+if [[ -n "$previous_commit" ]]; then transaction_begin "$previous_commit"; else transaction_begin "$current_commit"; fi
+trap transaction_recover EXIT
+transaction_database_backup
+transaction_run assert-schema
 
 dependency_hash="$(node -e '
   const fs = require("fs");
@@ -228,7 +225,11 @@ fi
 
 if [[ "$CAN_STAGE_ONLINE" == "false" ]]; then
   echo "[2/5] Stoppe Dienst für Paket-/Schema-Aktualisierung..."
-  systemctl stop onvifscanner.service || true
+  systemctl stop onvifscanner.service
+  if [[ "$NEEDS_DEPS" == "true" || "$NEEDS_SCHEMA" == "true" ]] && systemctl is-active --quiet onvifscanner-capture.service; then
+    CAPTURE_STOPPED=true
+    systemctl stop onvifscanner-capture.service
+  fi
 fi
 
 if [[ "$NEEDS_DEPS" == "false" ]]; then
@@ -245,7 +246,7 @@ APP_DIR="$APP_DIR" APP_USER="$APP_USER" bash "$APP_DIR/scripts/debian-lxc/setup-
 
 if [[ "$NEEDS_SCHEMA" == "true" ]]; then
   echo "[3/5] Aktualisiere Datenbank-Schema..."
-  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR'; cd '$APP_DIR' && npx prisma generate && npx prisma db push --accept-data-loss"
+  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR'; cd '$APP_DIR' && npx prisma generate && npx prisma db push"
   printf '%s\n' "$schema_hash" >"$schema_marker"
   chown "$APP_USER:$APP_USER" "$schema_marker"
 elif [[ "$DEPENDENCIES_CHANGED" == "true" ]]; then
@@ -266,18 +267,16 @@ fi
 
 if [[ "$CAN_STAGE_ONLINE" == "true" ]]; then
   echo "[4/5] Kompiliere App im Hintergrund (Aufnahmen & Live-Ansicht laufen weiter)..."
-  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR' NEXT_SKIP_BUILD_CHECKS='true' BUILD_STAGE_ONLY='true' NODE_OPTIONS='--max-old-space-size=${build_mem_mb}'; cd '$APP_DIR' && npm run build"
+  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR' NEXT_SKIP_BUILD_CHECKS='false' BUILD_STAGE_ONLY='true' NODE_OPTIONS='--max-old-space-size=${build_mem_mb}'; cd '$APP_DIR' && npm run build"
   echo "[5/5] Aktiviere neue Version & starte Dienst neu..."
-  systemctl stop onvifscanner.service || true
-  rm -rf "$APP_DIR/.next-prev"
-  if [[ -d "$APP_DIR/.next" ]]; then
-    mv "$APP_DIR/.next" "$APP_DIR/.next-prev"
-  fi
-  mv "$APP_DIR/.next-staging" "$APP_DIR/.next"
-  rm -rf "$APP_DIR/.next-prev"
+  transaction_run preflight .next-staging
+  systemctl stop onvifscanner.service
+  transaction_run activate
 else
+  transaction_run preserve
   echo "[4/5] Kompiliere Produktions-Build..."
-  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR' NEXT_SKIP_BUILD_CHECKS='true' NODE_OPTIONS='--max-old-space-size=${build_mem_mb}'; cd '$APP_DIR' && npm run build"
+  runuser -u "$APP_USER" -- bash -lc "export HOME='/home/${APP_USER}' NPM_CONFIG_CACHE='$NPM_CACHE_DIR' NEXT_SKIP_BUILD_CHECKS='false' NODE_OPTIONS='--max-old-space-size=${build_mem_mb}'; cd '$APP_DIR' && npm run build"
+  transaction_run preflight .next
   echo "[5/5] Starte Dienst neu..."
 fi
 
@@ -302,6 +301,12 @@ fi
 install -m 0644 "$APP_DIR/deploy/onvifscanner.service" /etc/systemd/system/onvifscanner.service
 systemctl daemon-reload
 systemctl reset-failed onvifscanner.service || true
+install -m 0644 "$APP_DIR/deploy/onvifscanner-capture.service" /etc/systemd/system/onvifscanner-capture.service
+systemctl daemon-reload
+update_start_services
+transaction_run health
+transaction_run commit
+UPDATE_TRANSACTION_ACTIVE=false
 trap - EXIT
-systemctl restart --no-block onvifscanner.service
+echo "Neue Version hat Preflight und stabile Bereitschaftsprüfung bestanden."
 systemctl --no-pager --full --no-ask-password status onvifscanner.service || true

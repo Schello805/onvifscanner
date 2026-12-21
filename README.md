@@ -4,6 +4,12 @@
 
 # ONVIFscanner NVR
 
+## Neu in 0.25.0: Stabilitätsfundament
+
+Videodarstellung, Stream-Steuerung, Kamera-Protokoll, Bildverarbeitung und Wiedergabefilter haben klarere Modulgrenzen. Ein generationsbasierter Verbindungsautomat verwirft veraltete Ereignisse; abgebrochene Kamera-Starts können nicht nachträglich wieder aktiv werden. Aufnahme und Analyse lassen sich optional als unabhängiger systemd-Dienst betreiben, ohne bestehende Installationen ungefragt umzustellen.
+
+Updates erhalten konsistente SQLite-Snapshots, einen isolierten Kandidatenstart, geprüfte Versions-/Build-Identität und einen gesicherten Rückweg zu Code und Build. Automatische Schemaänderungen werden zur kontrollierten Migration abgebrochen. Zusätzliche Browser-, Capture-, Update- und längere RTSP-Tests sichern die Grenzen ab. Einrichtung, Betriebsgrenzen und Wiederherstellung: [Stabilität und sicherer Betrieb](docs/STABILITY.md).
+
 ## Neu in 0.24.7: Schnellerer Live-Start
 
 Bereits laufende, zur aktuellen Stream-URL und den Zugangsdaten passende MediaMTX-Quellen werden direkt wiederverwendet – auch eine laufende Aufnahmequelle. Dadurch entfallen bei diesen Streams eine zusätzliche Kamera-Verbindung und die erneute FFprobe-Prüfung. Unveränderte Live-Pfade werden nicht neu konfiguriert. Kalte Codec-Prüfungen nutzen ein kleineres Analysefenster; gleichzeitige Prüfungen derselben Quelle werden zusammengefasst. Aufnahme und Codec-Auswahl bleiben erhalten, H.265 nutzt weiterhin HLS ohne zusätzliche Transkodierung.

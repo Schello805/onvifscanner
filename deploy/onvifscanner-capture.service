@@ -1,0 +1,26 @@
+[Unit]
+Description=ONVIFscanner capture and analysis
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=onvifscanner
+Group=onvifscanner
+WorkingDirectory=/opt/onvifscanner
+EnvironmentFile=/etc/onvifscanner/onvifscanner.env
+Environment=NODE_ENV=production
+Environment=ONVIF_CAPTURE_ROLE=worker
+ExecStart=/usr/bin/node /opt/onvifscanner/scripts/capture-service.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=-/opt/onvifscanner -/mnt -/media -/var/media
+
+[Install]
+WantedBy=multi-user.target

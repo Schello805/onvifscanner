@@ -1,0 +1,83 @@
+# Betriebs- und Entwicklungsgrenzen ab 0.25.0
+
+## Module statt Seiten-Monolith
+
+- `WebRtcPlayer` rendert Video und Bedienelemente. `useLiveConnection` besitzt Transport, Verbindungen und deren Aufräumen.
+- `liveConnectionState` ist ein reiner Zustandsautomat. Jede Quelle und jeder Transportwechsel erhält eine Generation. Späte Ereignisse einer alten Generation dürfen den neuen Zustand nicht verändern.
+- `useWallLiveStreams` besitzt pro Kamera genau einen Vorbereitungszustand und optional ein vorbereitetes Profil. Start, Qualitätswechsel, Fehler und Stoppen verwalten keine unabhängigen URL-/Lade-/Fehler-Schalter mehr. Eine fehlgeschlagene Umschaltung darf das bestehende Profil nicht zerstören. Stoppen bricht auch noch laufende Vorbereitungen ab. Das Smartphone-Limit zählt angefragte Streams mit.
+- Ein vorbereitetes Profil ist noch kein nachgewiesenes Videobild. Erst das `playing`-Ereignis schaltet den Transportzustand auf „playing“. Ebenso bedeutet REC erst nachgewiesenes Dateiwachstum, nicht nur eine Einstellung.
+- `CameraActivityLog` und `cameraEditDraft` sind aus der Kamera-Seite ausgelagert. `selectPlaybackClips` enthält die unabhängig testbare Such-, Filter- und Sortierlogik der Wiedergabe. Die übrigen Seiten werden schrittweise weiter zerlegt, nicht in einem riskanten Komplettumbau.
+- `src/server/thumbnail.ts` ist eine framework-unabhängige Request-/Response-Bildverarbeitung. Der Next-Endpunkt ist nur ein Adapter. Derselbe Code läuft im Aufnahme-Dienst; es gibt keine zweite, abweichende Bewegungserkennung.
+
+Neue Funktionen gehören in ihr Fachmodul, nicht zurück in die großen Seiten. Transportzustände, Benutzerabsicht und tatsächlich beobachteter Aufnahmezustand sind unterschiedliche Daten und dürfen nicht gleichgesetzt werden. Änderungen an Schnittstellen zwischen Prozessen müssen rückwärtskompatibel bleiben oder einen geplanten Neustart beider Dienste vorsehen.
+
+## Optional: Aufnahme und Analyse als eigener Dienst
+
+Der bisherige gemeinsame Start bleibt aus Kompatibilitätsgründen Standard. Der getrennte Betrieb wird **nicht ungefragt aktiviert**. Nach einem erfolgreichen Build steht die Bildanalyse als `.next/capture-thumbnail.cjs` bereit. Zur Laufzeit benötigt sie keinen Next-Webserver und keinen TypeScript-Compiler.
+
+Der Capture-Dienst besitzt MediaMTX, Kameraüberwachung, Aufnahmeprüfung, Bewegungsanalyse und Alarmierung. Sein Bildanalyse-Endpunkt ist ausschließlich auf `127.0.0.1:3101` gebunden, akzeptiert nur den internen Token und lehnt Browser-Origin-Anfragen ab. Die Prozesse lesen dieselbe lokale SQLite-Datenbank. Der Webserver liest den aktuellen Capture-Status aus der atomar geschriebenen `data/operations.json`; der Status wird nicht nur einmal beim Start geladen.
+
+### Aktivieren unter Debian/LXC
+
+Voraussetzungen: Version 0.25.0 erfolgreich gebaut, MediaMTX eingerichtet, beide Dienste verwenden denselben App-Benutzer und dasselbe Arbeitsverzeichnis. Die folgenden Befehle ändern Systemdienste und sind vom Administrator auszuführen:
+
+```bash
+cd /opt/onvifscanner
+sudo systemctl stop onvifscanner
+sudo sed -i '/^ONVIF_CAPTURE_EXTERNAL=/d' /etc/onvifscanner/onvifscanner.env
+printf '\nONVIF_CAPTURE_EXTERNAL=true\n' | sudo tee -a /etc/onvifscanner/onvifscanner.env
+sudo install -m 0644 deploy/onvifscanner-capture.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now onvifscanner-capture
+sudo systemctl start onvifscanner
+```
+
+Danach beide Protokolle prüfen:
+
+```bash
+journalctl -u onvifscanner-capture -n 100 --no-pager
+journalctl -u onvifscanner -n 100 --no-pager
+```
+
+Ein PID-Lock verhindert den versehentlichen doppelten Aufnahme-Start. Bei Problemen nicht einfach die Sperrdatei löschen: zuerst prüfen, ob der angezeigte Prozess noch läuft. Zur Rückkehr den Capture-Dienst stoppen und deaktivieren, `ONVIF_CAPTURE_EXTERNAL=false` setzen und anschließend den Webdienst neu starten.
+
+`systemctl restart onvifscanner` startet im getrennten Betrieb die Aufnahme nicht neu. Ein gezielter Capture-Neustart, Host-Ausfall, fehlender Speicher oder ein Kamera-Ausfall kann weiterhin eine Aufnahmelücke verursachen. CPU und RAM bleiben gemeinsame Ressourcen. Änderungen am Capture-Code werden durch einen geplanten `systemctl restart onvifscanner-capture` übernommen; ein reines Frontend-Update ist kein vollständiger Capture-Rollout. Bei Paket-/Prisma-Änderungen müssen beide Dienste angehalten werden; der Updater berücksichtigt das.
+
+Die optionale automatische Netzwerksuche verwendet weiterhin die Web-API und kann während eines Web-Ausfalls pausieren. Bei aktiviertem App-Zugriffsschutz benötigt sie einen identischen, zufällig erzeugten `INTERNAL_WORKER_TOKEN` in der gemeinsamen Environment-Datei. Aufnahme und Bildanalyse selbst verwenden ihren eigenen lokalen Analyse-Endpunkt.
+
+## Updates: prüfen, aktivieren, bestätigen
+
+1. Vor dem Umbau werden Ausgangscommit, Versionsdaten und Installationsmarker festgehalten. Ein SQLite-`VACUUM INTO` erzeugt einen konsistenten Snapshot einschließlich bereits bestätigter WAL-Inhalte, nicht nur eine Kopie der Hauptdatei.
+2. Der Build wird mit Typ- und Lint-Prüfung erstellt. Bei unveränderten Paketen und Schema ist Staging bei laufendem Betrieb möglich.
+3. Ein separater, nur lokal erreichbarer Preflight-Prozess startet den Kandidaten. Er bietet ausschließlich den Health-Endpunkt an und startet weder Kamera-Verbindungen noch Aufnahme noch Bewegungserkennung.
+4. Der vorherige Build bleibt bis zur erfolgreichen Aktivierung erhalten. Der neue Dienst muss dreimal hintereinander mit der erwarteten Version **und** der beim Prozessstart festgehaltenen Build-ID antworten.
+5. Bei Fehlern werden Code, Build und gegebenenfalls alte npm-Abhängigkeiten wiederhergestellt. Die Datenbank wird **nicht automatisch zurückgesetzt**; bestätigte Ereignisse und Einstellungen sollen nicht durch ein altes Backup überschrieben werden.
+
+Deshalb sind automatische Updates auf ein unverändertes Datenbankschema beschränkt. Ein Schemawechsel wird zur kontrollierten Migrationsplanung abgebrochen, nicht stillschweigend mit `--accept-data-loss` erzwungen. Bestehende Builds ohne Release-Metadaten werden zusätzlich anhand einer erreichbaren laufenden Version geprüft. Builds aus uncommitteten Quellen oder widersprüchliche Versions-/Commit-Zuordnungen werden nicht als sichere Rollback-Grundlage akzeptiert.
+
+Ein fehlgeschlagener Rollback bleibt sichtbar und lässt Dienste im Zweifel gestoppt, statt einen gemischten Code-/Build-/Paketstand zu starten. Wiederherstellungswerkzeuge liegen während eines Updates außerhalb des Git-Checkouts in `data/.update-state/tools`. Vor einem neuen Versuch muss eine offene Transaktion abgeschlossen oder zurückgerollt werden.
+
+Scheitert nur das Aufräumen nach bereits bestätigter Bereitschaft, bleibt die neue Version aktiv. Das wird als offene Bereinigung markiert, nicht als Grund für einen riskanten Rollback eines bereits teilweise gelöschten Backups. Nach Klärung der Dateirechte die Health-Prüfung und `commit` erneut ausführen.
+
+Bei einem manuell gestarteten, nicht verwalteten Webprozess wird das Update verweigert, bis dieser angehalten wurde. Ohne systemd/PM2 wird ein vorbereiteter Build nicht als erfolgreich gestartete App ausgegeben. Nach manuellem Start:
+
+```bash
+node data/.update-state/tools/transaction.cjs health
+node data/.update-state/tools/transaction.cjs commit
+```
+
+Bei abweichendem Port oder Host `UPDATE_HEALTH_URL` passend setzen. Wiederherstellung nur bei gestoppten betroffenen Diensten mit `node data/.update-state/tools/transaction.cjs rollback` ausführen. Ein fehlender vorheriger Build erlaubt keinen automatischen Rollback. Die Schutzmechanismen gelten ab Ausführung des neuen Update-Skripts; bereits installierte alte Helper werden erst mit dem Update ersetzt.
+
+Die Update-Automatik gilt für die Standarddatenbank `data/onvifscanner.db`. Abweichende Datenbankpfade werden vor automatischen Änderungen abgewiesen, damit nicht versehentlich die falsche SQLite-Datei gesichert oder bearbeitet wird.
+
+## Reproduzierbare Stabilitätstests
+
+- `npm test`: Fachlogik, 10000 Stream-Zustandswechsel, Rücknahme alter Ereignisse, exklusiver Capture-Besitz und Update-Fehlerszenarien.
+- `npm run test:update-workflow`: echte lokale Git-Fixtures mit nachgebildeten Dienst-/Build-Befehlen; prüft den Shell-Ablauf inklusive Rückfall nach einer fehlgeschlagenen Bereitschaftsprüfung, ohne echte Systemdienste zu verändern.
+- `npm run test:wall-streams:browser`: konkurrierende Starts, Stoppen während des Starts, fehlgeschlagener Qualitätswechsel und Smartphone-Limit.
+- `npm run test:live-start:browser`: WebRTC/HLS, hängende Anfragen und wiederholtes Öffnen/Schließen. `SOAK_CYCLES=100` verlängert den Test.
+- Nach dem Build: `npm run test:capture-api` prüft echte Bildverarbeitung mit einer lokalen Kamera-Fixture, konsistentes SQLite-Backup und Frontend-Neustarts ohne Analyse-Unterbrechung.
+- `npm run test:preflight`: Kandidatenstart, Umbenennen des Build-Verzeichnisses und Ablehnung einer falschen Runtime-Version ohne Capture-Nebenwirkungen.
+- `RTSP_SOAK_SECONDS=120 npm run test:recording:rtsp`: synthetische Kamera, erzwungener Abbruch, Wiederanlauf, vollständiges Dekodieren der resultierenden Clips und eine RSS-Speicherobergrenze für MediaMTX. Erlaubt sind 7–900 Sekunden.
+
+Die GitHub-Action **Extended stability checks** ist für längere, bewusst gestartete Prüfungen verfügbar. Die normale CI führt die kurzen Regressionstests automatisch aus. Diese Tests ersetzen weder einen mehrtägigen Betrieb mit realen Kameras noch native iPhone-/Safari-Prüfungen. Sie dienen als wiederholbare Freigabeschranke, nicht als Garantie für fehlerfreie Hardware oder Netze.

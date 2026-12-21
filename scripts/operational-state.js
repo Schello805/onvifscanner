@@ -3,6 +3,9 @@ const path = require('node:path');
 const key = Symbol.for('onvifscanner.operations');
 const state = globalThis[key] || (globalThis[key] = { checkedAt: null, cameras: {}, incidents: [], decisions: [], timer: null, loaded: false, saving: false, dirty: false });
 const filename = path.resolve('data/operations.json');
+let externalRead = null;
+let externalSnapshot = null;
+let externalReadAt = 0;
 
 function persist() {
   state.dirty = true;
@@ -22,8 +25,22 @@ function persist() {
   state.timer.unref?.();
 }
 
-function snapshot() { return { checkedAt: state.checkedAt, cameras: { ...state.cameras }, incidents: state.incidents.slice(), decisions: state.decisions.slice() }; }
+function snapshot() { return { checkedAt: state.checkedAt, cameras: { ...state.cameras }, incidents: state.incidents.slice(), decisions: state.decisions.slice(), load: require('./load-governor').getLoadState() }; }
 async function readOperationalState() {
+  if (process.env.ONVIF_CAPTURE_EXTERNAL === 'true' && process.env.ONVIF_CAPTURE_ROLE !== 'worker') {
+    if (externalRead) return externalRead;
+    if (externalSnapshot && Date.now() - externalReadAt < 500) return externalSnapshot;
+    externalRead = (async () => {
+      try {
+        const saved = JSON.parse(await fs.readFile(filename, 'utf8'));
+        if (!saved || typeof saved.cameras !== 'object' || !Array.isArray(saved.incidents) || !Array.isArray(saved.decisions)) throw new Error('Ungültiger Capture-Status');
+        externalSnapshot = saved;
+      } catch { externalSnapshot = { checkedAt: null, cameras: {}, incidents: [], decisions: [] }; }
+      externalReadAt = Date.now();
+      return externalSnapshot;
+    })().finally(() => { externalRead = null; });
+    return externalRead;
+  }
   if (!state.loaded) {
     state.loaded = true;
     try {
