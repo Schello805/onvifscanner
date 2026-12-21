@@ -24,7 +24,8 @@ async function proxy(request: Request, context: RouteContext) {
       headers,
       body: hasBody ? await request.arrayBuffer() : undefined,
       cache: "no-store",
-      redirect: "manual"
+      redirect: "manual",
+      signal: request.signal
     });
     const responseHeaders = new Headers();
     for (const name of ["content-type", "etag", "link", "accept-patch"]) {

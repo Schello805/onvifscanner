@@ -4,6 +4,12 @@
 
 # ONVIFscanner NVR
 
+## Neu in 0.24.7: Schnellerer Live-Start
+
+Bereits laufende, zur aktuellen Stream-URL und den Zugangsdaten passende MediaMTX-Quellen werden direkt wiederverwendet – auch eine laufende Aufnahmequelle. Dadurch entfallen bei diesen Streams eine zusätzliche Kamera-Verbindung und die erneute FFprobe-Prüfung. Unveränderte Live-Pfade werden nicht neu konfiguriert. Kalte Codec-Prüfungen nutzen ein kleineres Analysefenster; gleichzeitige Prüfungen derselben Quelle werden zusammengefasst. Aufnahme und Codec-Auswahl bleiben erhalten, H.265 nutzt weiterhin HLS ohne zusätzliche Transkodierung.
+
+Liefert WebRTC innerhalb von sieben Sekunden kein `playing`-Signal, wechselt der Player automatisch auf HLS, statt unbegrenzt auf die Verbindung zu warten. Abgebrochene Verhandlungen werden aufgeräumt. Die tatsächliche Startzeit hängt weiterhin vom Kamera-Keyframe-Intervall und Netzwerk ab; die sieben Sekunden sind die WebRTC-Startfrist, keine garantierte Zeit bis zum Bild. Tests: `npm run test:live-start` und `npm run test:live-start:browser`.
+
 ## Neu in 0.23.0: Betriebsstatus und Lastschutz
 
 - **Monitore → Betriebsstatus**: Tatsächliches Dateiwachstum, Stream-Datenempfang, Speicherstatus, letzter fertiger Clip und letzte lesbare Videostichprobe je Kamera. Erst nachgewiesenes Dateiwachstum ergibt ein rotes **REC**; eine konfigurierte Aufnahme allein reicht nicht. Ohne aktuelle Prüfung bleibt der Zustand unbekannt. Die Prüfung läuft alle 15 Sekunden, unabhängig von geöffneten Browsern.

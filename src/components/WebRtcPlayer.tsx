@@ -60,8 +60,22 @@ export function WebRtcPlayer({
     let sessionUrl: string | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let attemptCount = 0;
+    let startupTimer: ReturnType<typeof setTimeout> | null = null;
+    let requestController: AbortController | null = null;
+
+    const handlePlaying = () => {
+      attemptCount = 0;
+      if (startupTimer) clearTimeout(startupTimer);
+      startupTimer = null;
+    };
+    const element = videoRef.current;
+    element?.addEventListener("playing", handlePlaying);
 
     const cleanupCurrentPc = () => {
+      if (startupTimer) clearTimeout(startupTimer);
+      startupTimer = null;
+      requestController?.abort();
+      requestController = null;
       if (pc) {
         try {
           pc.ontrack = null;
@@ -82,6 +96,7 @@ export function WebRtcPlayer({
       if (cancelled) return;
       cleanupCurrentPc();
       if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
       attemptCount += 1;
       // After 2 failed WebRTC attempts (e.g. UDP blocked on 5G/firewall), switch to LL-HLS fMP4!
       if (attemptCount >= 2 && hlsUrl) {
@@ -97,6 +112,10 @@ export function WebRtcPlayer({
     const connectWhep = async () => {
       if (cancelled) return;
       cleanupCurrentPc();
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
+      const controller = new AbortController();
+      requestController = controller;
 
       try {
         const configuredIceServers =
@@ -109,12 +128,17 @@ export function WebRtcPlayer({
           ...(configuredIceServers.length > 0 ? { iceServers: configuredIceServers } : {}),
         });
         pc = peer;
+        startupTimer = setTimeout(() => {
+          if (cancelled || pc !== peer) return;
+          if (hlsUrl) { cleanupCurrentPc(); setTransport("hls"); }
+          else scheduleReconnect();
+        }, 7000);
 
         peer.addTransceiver("video", { direction: "recvonly" });
         peer.addTransceiver("audio", { direction: "recvonly" });
 
         peer.ontrack = (event) => {
-          attemptCount = 0;
+          if (cancelled || pc !== peer) return;
           const videoEl = videoRef.current;
           if (!videoEl || !event.streams[0]) return;
           if (videoEl.srcObject !== event.streams[0]) {
@@ -169,14 +193,19 @@ export function WebRtcPlayer({
           method: "POST",
           headers: { "Content-Type": "application/sdp" },
           body: peer.localDescription.sdp,
+          signal: controller.signal,
         });
 
         if (!res.ok) {
-          scheduleReconnect();
+          if (!cancelled && pc === peer) scheduleReconnect();
           return;
         }
 
         const locationHeader = res.headers.get("location");
+        if (cancelled || pc !== peer) {
+          if (locationHeader) void fetch(locationHeader, { method: "DELETE" }).catch(() => {});
+          return;
+        }
         if (locationHeader) {
           sessionUrl = locationHeader;
         }
@@ -189,7 +218,7 @@ export function WebRtcPlayer({
           sdp: answerSdp,
         });
       } catch {
-        if (!cancelled) {
+        if (!cancelled && requestController === controller && !controller.signal.aborted) {
           scheduleReconnect();
         }
       }
@@ -208,6 +237,7 @@ export function WebRtcPlayer({
 
     return () => {
       cancelled = true;
+      element?.removeEventListener("playing", handlePlaying);
       document.removeEventListener("visibilitychange", handleVisibility);
       if (retryTimer) clearTimeout(retryTimer);
       cleanupCurrentPc();
@@ -282,10 +312,8 @@ export function WebRtcPlayer({
         hls.destroy();
         hls = null;
       }
-      if (videoRef.current) {
-        videoRef.current.removeAttribute("src");
-        videoRef.current.load();
-      }
+      videoEl.removeAttribute("src");
+      videoEl.load();
     };
   }, [transport, hlsUrl, whepUrl]);
 

@@ -19,11 +19,47 @@ type ProbeInfo = {
 };
 
 const codecCache = new Map<string, ProbeInfo>();
+const pendingProbes = new Map<string, Promise<ProbeInfo>>();
+
+async function mediaPath(name: string) {
+  try {
+    const encoded = encodeURIComponent(name);
+    const [config, status] = await Promise.all([
+      fetch(`${MEDIA_MTX_API}/v3/config/paths/get/${encoded}`, { cache: "no-store", signal: AbortSignal.timeout(1200) }),
+      fetch(`${MEDIA_MTX_API}/v3/paths/get/${encoded}`, { cache: "no-store", signal: AbortSignal.timeout(1200) }),
+    ]);
+    return { name, config: config.ok ? await config.json() : null, status: status.ok ? await status.json() : null };
+  } catch { return { name, config: null, status: null }; }
+}
+
+function pathCodec(tracks: unknown): string | null {
+  if (!Array.isArray(tracks)) return null;
+  for (const track of tracks) {
+    const value = typeof track === "string" ? track : track?.codec;
+    const normalized = String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (["h264", "vp8", "vp9", "av1"].includes(normalized)) return normalized;
+    if (["h265", "hevc"].includes(normalized)) return "hevc";
+  }
+  return null;
+}
+
+function streamResponse(pathName: string, codec: string | null, quality: string) {
+  const useHls = codec === "hevc" || codec === "h265";
+  const encoded = encodeURIComponent(pathName);
+  return NextResponse.json({ ok: true, codec, quality, transport: useHls ? "hls" : "webrtc", whepUrl: useHls ? undefined : `/api/webrtc/${encoded}/whep`, hlsUrl: `/api/hls/${encoded}/index.m3u8`, playbackUrl: `/api/webrtc/${encoded}/?controls=false&muted=true&autoplay=true&playsInline=true` }, { headers: { "cache-control": "no-store" } });
+}
 
 async function probeVideoCodec(source: string, timeoutMs = 6_000): Promise<ProbeInfo> {
   const cached = codecCache.get(source);
   if (cached && cached.expiresAt > Date.now()) return cached;
+  const pending = pendingProbes.get(source);
+  if (pending) return pending;
+  const job = runCodecProbe(source, timeoutMs).finally(() => pendingProbes.delete(source));
+  pendingProbes.set(source, job);
+  return job;
+}
 
+async function runCodecProbe(source: string, timeoutMs: number): Promise<ProbeInfo> {
   let codec: string | null = null;
   let reachable = false;
   try {
@@ -37,6 +73,10 @@ async function probeVideoCodec(source: string, timeoutMs = 6_000): Promise<Probe
         "tcp",
         "-rw_timeout",
         rwTimeoutUs,
+        "-analyzeduration",
+        "500000",
+        "-probesize",
+        "32768",
         "-select_streams",
         "v:0",
         "-show_entries",
@@ -205,10 +245,12 @@ export async function POST(request: Request) {
     let chosenSource: URL | null = null;
     let chosenItem: CandidateItem | null = null;
     let chosenCodec: string | null = null;
-    let hevcFallback: { source: URL; item: CandidateItem; codec: string } | null = null;
+    let hevcFallback: { source: URL; item: CandidateItem; codec: string; pathName?: string } | null = null;
     let unsupportedCodecSeen: string | null = null;
 
     const plainPassword = decryptSecret(camera.password);
+    const preferredPath = preferredQuality === "sub" ? `${camera.id}_sub` : `${camera.id}_live`;
+    const runningPaths = await Promise.all([mediaPath(preferredPath), mediaPath(camera.id)]);
     for (const item of orderedCandidates) {
       let parsed: URL;
       try {
@@ -224,14 +266,27 @@ export async function POST(request: Request) {
         parsed.password = plainPassword;
       }
 
-      const probe = await probeVideoCodec(parsed.toString(), item.synthesized ? 3_200 : 6_500);
+      const desired = mediaSourceConfig({ camera, uri: item.uri, source: parsed.toString() });
+      const expectedPath = item.isSub && candidatePool.length > 1 ? `${camera.id}_sub` : `${camera.id}_live`;
+      const matching = runningPaths.filter(path => {
+        if (path.name !== expectedPath && path.name !== camera.id) return false;
+        if (!path.config || path.config.source !== desired.source) return false;
+        const command = desired.runOnInit || desired.runOnDemand;
+        return command ? (path.config.runOnInit || path.config.runOnDemand) === command : !(path.config.runOnInit || path.config.runOnDemand);
+      });
+      const warm = matching.find(path => path.status?.ready && pathCodec(path.status.tracks));
+      const knownCodec = warm ? pathCodec(warm.status.tracks) : null;
+      if (warm && knownCodec && ["h264", "vp8", "vp9", "av1"].includes(knownCodec)) {
+        return streamResponse(warm.name, knownCodec, item.isSub && candidatePool.length > 1 ? "sub" : "main");
+      }
+      const probe = knownCodec ? { reachable: true, codec: knownCodec } : await probeVideoCodec(parsed.toString(), item.synthesized ? 3_200 : 6_500);
       if (item.synthesized && !probe.reachable) {
         continue;
       }
       if (probe.codec && !["h264", "vp8", "vp9", "av1"].includes(probe.codec)) {
         unsupportedCodecSeen = probe.codec;
         if ((probe.codec === "hevc" || probe.codec === "h265") && !hevcFallback) {
-          hevcFallback = { source: parsed, item, codec: probe.codec };
+          hevcFallback = { source: parsed, item, codec: probe.codec, pathName: warm?.name };
         }
         continue;
       }
@@ -249,6 +304,7 @@ export async function POST(request: Request) {
       chosenItem = hevcFallback.item;
       chosenCodec = hevcFallback.codec;
       useHlsPrimary = true;
+      if (hevcFallback.pathName) return streamResponse(hevcFallback.pathName, chosenCodec, chosenItem.isSub && candidatePool.length > 1 ? "sub" : "main");
     }
 
     if (!chosenSource || !chosenItem) {
@@ -284,6 +340,10 @@ export async function POST(request: Request) {
         cache: "no-store",
         signal: controller.signal,
       });
+      const current = existing.ok ? await existing.json().catch(() => null) : null;
+      if (current && Object.entries(config).every(([key, value]) => current[key] === value)) {
+        return streamResponse(pathName, chosenCodec, chosenIsSub ? "sub" : "main");
+      }
       const endpoint = existing.ok
         ? `${MEDIA_MTX_API}/v3/config/paths/patch/${encodedPath}`
         : `${MEDIA_MTX_API}/v3/config/paths/add/${encodedPath}`;
