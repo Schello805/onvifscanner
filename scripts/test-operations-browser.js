@@ -18,10 +18,19 @@ async function main() {
     const now = new Date().toISOString();
     const camera = (id, name, recording, checkedAt = now) => ({ id, cameraName: name, recording, checkedAt, live: 'streaming', storage: 'online', detail: 'Prüfung', lastFinishedClip: now, lastVerifiedClip: now });
     let stale = false;
+    let resourceRequests = 0;
+    let resourceFailed = false;
     const previewRequests = [];
     server = http.createServer((request, response) => {
       const url = new URL(request.url, 'http://localhost');
       if (url.pathname === '/bundle.js') { response.setHeader('content-type', 'text/javascript'); response.end(bundle.outputFiles[0].contents); return; }
+      if (url.pathname === '/api/system/resources') {
+        resourceRequests++;
+        response.setHeader('content-type', 'application/json');
+        response.statusCode = resourceFailed ? 503 : 200;
+        response.end(JSON.stringify({ available: true, sampledAt: now, mode: 'separate', groups: [{ id: 'media', label: 'Medienserver (Aufnahme + Live)', cpuPercent: 81, ramPercent: 12, ramBytes: 12582912, processes: 1, measuring: false }], notes: ['Geteilte Aufgaben bleiben gemeinsam.'] }));
+        return;
+      }
       if (url.pathname === '/api/operations') {
         response.setHeader('content-type', 'application/json');
         response.end(JSON.stringify({ checkedAt: now, cameras: { a: camera('a', 'Zebra', 'writing', stale ? '2020-01-01T00:00:00Z' : now), b: camera('b', 'Alpha', 'starting') }, load: { level: 'constrained', analysisFactor: 2 }, incidents: [{ id: 'incident', cameraId: 'a', cameraName: 'Zebra', timestamp: now, message: 'Aufnahmelücke entdeckt', recovered: false }], decisions: [{ id: 'decision', cameraId: 'b', cameraName: 'Alpha', timestamp: now, detail: 'Veränderte Fläche unter Schwelle', outcome: 'rejected', changedArea: 0.01, requiredArea: 0.02, maskedPercent: 25 }] })); return;
@@ -55,8 +64,22 @@ async function main() {
     stale = true;
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await page.getByText('0 REC', { exact: true }).waitFor();
+    assert.equal(resourceRequests, 0);
+    await page.getByRole('button', { name: 'CPU & RAM', exact: true }).click();
+    await page.getByText('Medienserver (Aufnahme + Live)', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('meter', { name: 'CPU', exact: true }).getAttribute('aria-valuenow'), '81');
+    resourceFailed = true;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByText('Messung nicht aktuell; letzte Werte bleiben sichtbar.', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Medienserver (Aufnahme + Live)', { exact: true }).count(), 1);
+    await page.locator('summary').click();
+    await page.waitForTimeout(100);
+    const closedRequests = resourceRequests;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForTimeout(5200);
+    assert.equal(resourceRequests, closedRequests);
     assert.deepEqual(errors, []);
-    console.log('Mobile operations browser tests passed: actual REC evidence, stale status, alphabetical camera filter, incidents, decisions, load protection and throttled previews.');
+    console.log('Mobile operations browser tests passed: actual REC, filters, incidents, resources, stale-value retention, no closed-panel resource polling and throttled previews.');
   } finally { await browser?.close(); if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

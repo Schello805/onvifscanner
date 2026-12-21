@@ -45,7 +45,24 @@ Ein PID-Lock verhindert den versehentlichen doppelten Aufnahme-Start. Bei Proble
 
 Die optionale automatische Netzwerksuche verwendet weiterhin die Web-API und kann während eines Web-Ausfalls pausieren. Bei aktiviertem App-Zugriffsschutz benötigt sie einen identischen, zufällig erzeugten `INTERNAL_WORKER_TOKEN` in der gemeinsamen Environment-Datei. Aufnahme und Bildanalyse selbst verwenden ihren eigenen lokalen Analyse-Endpunkt.
 
-## Updates: prüfen, aktivieren, bestätigen
+## Lastmessung und Prüfung des getrennten Betriebs (0.26.0)
+
+Unter Betriebsstatus → **CPU & RAM** erscheint die Linux-Prozessaufteilung. Sie wird nur bei geöffneter Registerkarte und sichtbarer Seite alle fünf Sekunden abgefragt; gleichzeitige Anfragen teilen einen gecachten Messzyklus. Die erste CPU-Messung benötigt zwei Stichproben. CPU bezieht sich auf verfügbare CPU-Kapazität, einschließlich lesbarer cgroup-v2-Limits. RSS-Summen zählen geteilte Seiten möglicherweise mehrfach und entsprechen nicht der gesamten Host-RAM-Anzeige im Footer. Kurzlebige Prozesse zwischen Messungen können fehlen. Ohne lesbares `/proc` wird keine scheinpräzise Aufteilung angezeigt.
+
+Nur der Webprozess, der anhand Arbeitsverzeichnis und Skript geprüfte Capture-Prozess und ihre Kinder werden berücksichtigt. Kommandozeilen, RTSP-Adressen und Zugangsdaten verlassen den Sampler nicht. Im gemeinsamen Node-Prozess lassen sich Web und Analyse nicht ehrlich trennen; ebenso nutzt MediaMTX dieselben Ressourcen für Aufnahme und Live.
+
+Nach Aktivierung des Capture-Dienstes auf dem NVR ausführen:
+
+```bash
+cd /opt/onvifscanner
+npm run check:capture
+```
+
+Der Befehl benötigt Leserechte auf die App-Prozesse (gleicher Benutzer oder root). Er prüft systemd-Hauptprozesse, Aufnahme-Lock, tatsächliches External-Capture-Environment, MediaMTX und frische Kamera-Prüfstände. Er verändert keine Dienste und startet nichts neu. `statusAdvanced: false` nach sechs Sekunden kann wegen eines längeren Monitorintervalls auftreten. `writing: 0` ist bei ausschließlicher Bewegungsaufnahme ohne Ereignis möglich. Beides ist kein Beweis einer Störung oder lückenloser Aufnahme.
+
+Die echte Neustartprüfung bleibt eine bewusste Administratoraktion: während einer laufenden Aufnahme Capture-/MediaMTX-PIDs notieren, nur `onvifscanner` neu starten und danach gleiche Capture-/MediaMTX-Prozesse, Dateiwachstum sowie dekodierbare Clips vor und nach dem Neustart prüfen. Ein zusätzlicher 24–72-Stunden-Test mit echten Kameras und Speicherausfällen ist weiterhin erforderlich. Ohne Serverzugriff kann die Entwicklung diese Betriebsprüfung nicht durchführen.
+
+## Update-Ablauf
 
 1. Vor dem Umbau werden Ausgangscommit, Versionsdaten und Installationsmarker festgehalten. Ein SQLite-`VACUUM INTO` erzeugt einen konsistenten Snapshot einschließlich bereits bestätigter WAL-Inhalte, nicht nur eine Kopie der Hauptdatei.
 2. Der Build wird mit Typ- und Lint-Prüfung erstellt. Bei unveränderten Paketen und Schema ist Staging bei laufendem Betrieb möglich.

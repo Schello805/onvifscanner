@@ -1,6 +1,6 @@
 {
   "name": "onvifscanner",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "private": true,
   "description": "Local-first camera discovery, monitoring and NVR for ONVIF/RTSP cameras.",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -23,7 +23,7 @@
     "test:recording:rtsp": "node scripts/test-recording-rtsp.js",
     "test:legacy-rtsp": "node scripts/test-legacy-rtsp.js",
     "test:legacy-rtsp:integration": "node scripts/test-legacy-rtsp-integration.js",
-    "test": "npm run test:motion-policy && npm run test:object-detection-policy && npm run test:object-detector && npm run test:build && npm run test:license-plate-reader && npm run test:image-annotator && npm run test:legacy-rtsp && npm run test:storage && npm run test:operations && npm run test:live-start && npm run test:foundation && npm run test:update-workflow",
+    "test": "npm run test:motion-policy && npm run test:object-detection-policy && npm run test:object-detector && npm run test:build && npm run test:license-plate-reader && npm run test:image-annotator && npm run test:legacy-rtsp && npm run test:storage && npm run test:operations && npm run test:live-start && npm run test:foundation && npm run test:update-workflow && npm run test:resources",
     "test:object-detector": "node scripts/test-object-detector.js",
     "test:build": "node scripts/test-build.js",
     "test:motion-policy": "node scripts/test-motion-policy.js",
@@ -42,7 +42,9 @@
     "test:capture-api": "node scripts/test-capture-api.js",
     "test:preflight": "node scripts/test-preflight-build.js",
     "start:capture": "NODE_ENV=production node scripts/capture-service.js",
-    "test:update-workflow": "node scripts/test-update-workflow.js"
+    "test:update-workflow": "node scripts/test-update-workflow.js",
+    "test:resources": "node scripts/test-resource-usage.js",
+    "check:capture": "node scripts/check-capture.js"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

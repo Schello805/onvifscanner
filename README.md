@@ -4,7 +4,13 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.25.0: Stabilitätsfundament
+## Neu in 0.26.0: Last nach Aufgaben sichtbar
+
+- Im Betriebsstatus unter **CPU & RAM** zeigt der Linux-NVR die Last seiner Prozesse nach Aufgaben. Gemeinsame Aufgaben werden nicht künstlich aufgeteilt. Die Messung läuft nur bei geöffneter Ansicht.
+- `npm run check:capture` prüft auf dem NVR den getrennten Aufnahme-Dienst, MediaMTX und aktuelle Kameraprüfungen rein lesend. Aktivierung und Grenzen: [Betriebsdokumentation](docs/STABILITY.md).
+- Ein Webstart beendet keine fremden FFmpeg-Wiedergabeprozesse mehr pauschal.
+
+## Seit 0.25.0: Stabilitätsfundament
 
 Videodarstellung, Stream-Steuerung, Kamera-Protokoll, Bildverarbeitung und Wiedergabefilter haben klarere Modulgrenzen. Ein generationsbasierter Verbindungsautomat verwirft veraltete Ereignisse; abgebrochene Kamera-Starts können nicht nachträglich wieder aktiv werden. Aufnahme und Analyse lassen sich optional als unabhängiger systemd-Dienst betreiben, ohne bestehende Installationen ungefragt umzustellen.
 

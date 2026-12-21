@@ -38,12 +38,6 @@ function isLoopbackAddress(addr) {
 }
 
 app.prepare().then(async () => {
-  // Clean up any stale ffmpeg playback processes from previous runs
-  try {
-    const { exec } = require("child_process");
-    exec("pkill -9 -f 'ffmpeg.*playback-cache' 2>/dev/null || true");
-  } catch {}
-
   await require("./scripts/runtime-settings").initializeRuntimeSettings().catch(error => console.warn("Server init warning:", error.message));
   const externalCapture = process.env.ONVIF_CAPTURE_EXTERNAL === "true";
   const mediaRuntime = require("./scripts/media-runtime").createMediaRuntime({ directory: __dirname });

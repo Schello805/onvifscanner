@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { CameraOperation, OperationsSnapshot } from "@/lib/operations";
+import { ResourceBreakdown } from "./ResourceBreakdown";
 
 type Snapshot = OperationsSnapshot & { load?: { level: string; analysisFactor: number; cpuPercent: number; ramPercent: number } };
 export const recordingLabels: Record<CameraOperation["recording"], string> = {
@@ -25,6 +26,7 @@ export function OperationsPanel({
   const [tab, setTab] = useState("cameras");
   const [cameraId, setCameraId] = useState("");
   const [unavailable, setUnavailable] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(open));
   useEffect(() => {
     let disposed = false;
     let pending = false;
@@ -64,9 +66,10 @@ export function OperationsPanel({
         <select aria-label="Diagnose nach Kamera filtern" value={cameraId} onChange={event => setCameraId(event.target.value)} className="min-h-10 rounded border border-slate-700 bg-slate-950 px-2">
           <option value="">Alle Kameras</option>{cameras.map(camera => <option key={camera.id} value={camera.id}>{camera.cameraName}</option>)}
         </select>
-        {[["cameras", "Kamerastatus"], ["incidents", "Aufnahmeprotokoll"], ["decisions", "Bewegungsdiagnose"]].map(([value, label]) => <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)} className={`min-h-10 rounded border px-3 ${tab === value ? "border-cyan-500 text-cyan-200" : "border-slate-700"}`}>{label}</button>)}
+        {[["cameras", "Kamerastatus"], ["incidents", "Aufnahmeprotokoll"], ["decisions", "Bewegungsdiagnose"], ["resources", "CPU & RAM"]].map(([value, label]) => <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)} className={`min-h-10 rounded border px-3 ${tab === value ? "border-cyan-500 text-cyan-200" : "border-slate-700"}`}>{label}</button>)}
       </div>
       <div className="max-h-96 space-y-2 overflow-y-auto overscroll-contain">
+        {tab === "resources" && <ResourceBreakdown active={hideSummary ? Boolean(open) : expanded} />}
         {tab === "cameras" && cameras.filter(camera => !cameraId || camera.id === cameraId).map(camera => <div key={camera.id} className="rounded border border-slate-700 p-3">
           <strong>{camera.cameraName}</strong> · {operationIsFresh(camera) ? recordingLabels[camera.recording] : "Status veraltet"}
           <p>Stream: {camera.live === "streaming" ? "Daten empfangen" : camera.live === "ready" ? "Bereit" : camera.live === "offline" ? "Offline" : "Unbekannt"} · Speicher: {camera.storage}</p>
@@ -81,7 +84,7 @@ export function OperationsPanel({
           {typeof entry.confirmations === "number" && <p>Bestätigungen: {entry.confirmations}/{entry.requiredConfirmations}</p>}
           {entry.imageUrl?.startsWith("/api/snapshots/") && <a className="inline-flex min-h-10 items-center text-cyan-300 underline" href={entry.imageUrl} target="_blank" rel="noreferrer">Diagnosebild öffnen</a>}
         </div>)}
-        {!cameras.length && <p>Noch kein Prüfzyklus abgeschlossen.</p>}
+        {!cameras.length && tab !== "resources" && <p>Noch kein Prüfzyklus abgeschlossen.</p>}
       </div>
     </div>
   );
@@ -95,7 +98,7 @@ export function OperationsPanel({
     );
   }
 
-  return <details open={open} className="mb-2 rounded-lg border border-slate-700/60 bg-slate-900/50 text-xs text-slate-300">
+  return <details open={open} onToggle={event => setExpanded(event.currentTarget.open)} className="mb-2 rounded-lg border border-slate-700/60 bg-slate-900/50 text-xs text-slate-300">
     <summary className="cursor-pointer px-3 py-2 font-medium">
       Betriebsstatus · {writing} schreiben {problems > 0 ? `· ${problems} prüfen` : ""}
       {unavailable || !snapshot?.checkedAt || Date.now() - Date.parse(snapshot.checkedAt) > 60000 ? " · Status nicht aktuell" : ""}
