@@ -4,7 +4,11 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.28.0: Ressourcenverlauf & normales Seitenscrollen
+## Neu in 0.28.1: Stabile Ressourcenanzeige
+
+- Bildverarbeitung und weitere Hilfsprozess-Kategorien bleiben auch zwischen kurzen Aufträgen sichtbar, in fester Reihenfolge. Ohne erfassten Prozess zeigt die Stichprobe 0 statt veralteter Lastwerte. Ein Hinweis stellt klar, dass dies keinen Stopp der Bildanalyse bedeutet; Analyse im gemeinsamen Node-Prozess bleibt dessen Kategorie zugeordnet.
+
+## Seit 0.28.0: Ressourcenverlauf & normales Seitenscrollen
 
 - **Einstellungen → CPU & RAM** aktualisiert sich alle fünf Sekunden und zeigt einen 30-Minuten-Linienverlauf für die erfassten App-Prozesse. Der Verlauf wird während der sichtbaren Ressourcenansicht aufgebaut und im aktuellen Browser-Tab zwischengespeichert; Messpausen werden nicht interpoliert. Keine dauerhafte Hintergrundmessung oder Datenbankschreiblast.
 - Das Einstellungsmenü besitzt keinen eigenen Scrollbereich mehr. Auf kleinen Bildschirmen scrollt ausschließlich die gesamte Seite; alle Menüpunkte bleiben erreichbar.

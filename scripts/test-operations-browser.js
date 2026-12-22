@@ -26,6 +26,7 @@ async function main() {
     let stale = false;
     let resourceRequests = 0;
     let resourceFailed = false;
+    let imageActive = false;
     let healthRequests = 0;
     let settingsWrites = 0;
     const previewRequests = [];
@@ -44,7 +45,7 @@ async function main() {
         resourceRequests++;
         response.setHeader('content-type', 'application/json');
         response.statusCode = resourceFailed ? 503 : 200;
-        response.end(JSON.stringify({ available: true, sampledAt: new Date().toISOString(), mode: 'separate', groups: [{ id: 'media', label: 'Medienserver (Aufnahme + Live)', cpuPercent: 81, ramPercent: 12, ramBytes: 12582912, processes: 1, measuring: false }], notes: ['Geteilte Aufgaben bleiben gemeinsam.'] }));
+        response.end(JSON.stringify({ available: true, sampledAt: new Date().toISOString(), mode: 'separate', groups: [{ id: 'media', label: 'Medienserver (Aufnahme + Live)', cpuPercent: 81, ramPercent: 12, ramBytes: 12582912, processes: 1, measuring: false }, { id: 'images', label: 'Bildverarbeitung', cpuPercent: imageActive ? null : 0, ramPercent: imageActive ? 2 : 0, ramBytes: imageActive ? 2097152 : 0, processes: imageActive ? 1 : 0, measuring: imageActive }], notes: ['Geteilte Aufgaben bleiben gemeinsam.'] }));
         return;
       }
       if (url.pathname === '/api/operations') {
@@ -83,7 +84,19 @@ async function main() {
     assert.equal(resourceRequests, 0);
     await page.getByRole('button', { name: 'CPU & RAM', exact: true }).click();
     await page.getByText('Medienserver (Aufnahme + Live)', { exact: true }).waitFor();
-    assert.equal(await page.getByRole('meter', { name: 'CPU', exact: true }).getAttribute('aria-valuenow'), '81');
+    assert.equal(await page.getByRole('meter', { name: 'CPU', exact: true }).first().getAttribute('aria-valuenow'), '81');
+    const images = page.locator('[data-resource-group="images"]');
+    assert.equal(await images.getByText('Bildverarbeitung', { exact: true }).count(), 1);
+    assert.equal(await images.getByRole('meter', { name: 'CPU', exact: true }).getAttribute('aria-valuenow'), '0');
+    imageActive = true;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await images.getByText('Neue Prozesse: CPU-Messung ab dem nächsten Intervall.', { exact: true }).waitFor();
+    assert.equal(await images.getByRole('meter', { name: 'CPU', exact: true }).getAttribute('aria-valuenow'), null);
+    imageActive = false;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction(() => document.querySelector('[data-resource-group="images"] [aria-label="CPU"]').getAttribute('aria-valuenow') === '0');
+    assert.equal(await images.getByRole('meter', { name: 'RAM', exact: true }).getAttribute('aria-valuenow'), '0');
+    assert.equal(await images.getByText('Bildverarbeitung', { exact: true }).count(), 1);
     resourceFailed = true;
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await page.getByText('Messung nicht aktuell; letzte Werte bleiben sichtbar.', { exact: true }).waitFor();

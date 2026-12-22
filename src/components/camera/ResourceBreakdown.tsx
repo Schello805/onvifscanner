@@ -63,9 +63,10 @@ export function ResourceBreakdown({ active }: { active: boolean }) {
     {failed && <p role="status" className="text-amber-300">Messung nicht aktuell; letzte Werte bleiben sichtbar.</p>}
     {!snapshot && !failed && <p>Messung wird geladen …</p>}
     {now > 0 && <ResourceHistoryChart points={history} now={now} />}
-    {snapshot?.groups.map(group => <div key={group.id} className="space-y-2 rounded border border-slate-700 p-3">
+    {snapshot?.groups.map(group => <div key={group.id} data-resource-group={group.id} className="space-y-2 rounded border border-slate-700 p-3">
       <strong>{group.label}</strong><span> · {group.processes} Prozess(e) · {(group.ramBytes / 1048576).toFixed(1)} MiB RSS</span>
       <UsageBar label="CPU" value={group.cpuPercent} /><UsageBar label="RAM" value={group.ramPercent} />
+      {group.processes === 0 && <p className="text-slate-400">In dieser Stichprobe kein aktiver Prozess erfasst. Kurze Hilfsaufträge können zwischen den Messungen liegen.{group.id === "images" ? " Das bedeutet nicht, dass die Bildanalyse gestoppt ist; Arbeit im Node-Prozess wird dort mitgezählt." : ""}</p>}
       {group.measuring && <p>Neue Prozesse: CPU-Messung ab dem nächsten Intervall.</p>}
     </div>)}
     {snapshot?.notes.map(note => <p key={note} className="text-slate-400">{note}</p>)}

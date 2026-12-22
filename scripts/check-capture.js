@@ -21,7 +21,7 @@ async function checkCapture({ platform = process.platform, directory = process.c
   if (!webEnvironment.includes('ONVIF_CAPTURE_EXTERNAL=true')) throw new Error('Laufender Webprozess verwendet keinen externen Capture-Dienst.');
   const sample = sampler({ pid: webPid, directory });
   const first = await sample();
-  if (!first.available || first.mode !== 'separate' || !first.groups.some(group => group.id === 'media')) throw new Error('Getrennter Capture-Dienst mit MediaMTX konnte nicht verifiziert werden.');
+  if (!first.available || first.mode !== 'separate' || !first.groups.some(group => group.id === 'media' && group.processes > 0)) throw new Error('Getrennter Capture-Dienst mit MediaMTX konnte nicht verifiziert werden.');
   const readState = async () => {
     const state = JSON.parse(await readFile(path.join(directory, 'data/operations.json'), 'utf8'));
     const checkedAt = Date.parse(state.checkedAt);
@@ -34,7 +34,7 @@ async function checkCapture({ platform = process.platform, directory = process.c
   const resources = await sample();
   if (await servicePid('onvifscanner.service') !== webPid || await servicePid('onvifscanner-capture.service') !== capturePid) throw new Error('Ein Dienst wurde während der Prüfung neu gestartet.');
   const cameras = Object.values(after.cameras || {}).filter(camera => Date.now() - Date.parse(camera.checkedAt) >= 0 && Date.now() - Date.parse(camera.checkedAt) < 60000);
-  if (!resources.available || resources.mode !== 'separate' || !resources.groups.some(group => group.id === 'media') || !cameras.length) throw new Error('Keine aktuelle Kamera-Prüfung mit getrenntem Mediendienst nachgewiesen.');
+  if (!resources.available || resources.mode !== 'separate' || !resources.groups.some(group => group.id === 'media' && group.processes > 0) || !cameras.length) throw new Error('Keine aktuelle Kamera-Prüfung mit getrenntem Mediendienst nachgewiesen.');
   const report = {
     checkedAt: new Date().toISOString(), webPid, capturePid, separate: resources.mode === 'separate',
     statusAdvanced: Date.parse(after.checkedAt) > Date.parse(before.checkedAt),

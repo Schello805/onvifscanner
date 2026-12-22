@@ -36,7 +36,8 @@ async function main() {
     const sample = createResourceSampler({ proc, directory, pid: 100, platform: 'linux', now: () => time, capacity: 2, memory: 104857600 });
     const first = await sample();
     assert.equal(first.mode, 'separate');
-    assert.equal(first.groups.length, 4);
+    assert.deepEqual(first.groups.map(group => group.id), ['web', 'analysis', 'media', 'playback', 'images', 'storage', 'helpers']);
+    assert.deepEqual(first.groups.find(group => group.id === 'images'), { id: 'images', label: 'Bildverarbeitung', cpuPercent: 0, ramBytes: 0, ramPercent: 0, processes: 0, measuring: false });
     assert.equal(first.groups[0].cpuPercent, null);
     assert.equal(first.groups[0].ramPercent, 1);
     assert.equal(JSON.stringify(first).includes('secret'), false);
@@ -47,6 +48,15 @@ async function main() {
     await processFixture(100, 1, 30, ['node', 'server.js']);
     const second = await sample();
     assert.equal(second.groups.find(group => group.id === 'web').cpuPercent, 10);
+    await processFixture(203, 200, 10, ['ffmpeg', '-frames:v', '1', 'image2pipe']);
+    time += 5000;
+    await cpu(1300);
+    const withImage = await sample();
+    assert.deepEqual(withImage.groups.map(group => group.id), first.groups.map(group => group.id));
+    assert.equal(withImage.groups.find(group => group.id === 'images').processes, 1);
+    assert.equal(withImage.groups.find(group => group.id === 'images').cpuPercent, null);
+    assert.equal(withImage.groups.find(group => group.id === 'images').ramBytes, 1048576);
+    await fs.rm(path.join(proc, '203'), { recursive: true });
     await fs.mkdir(path.join(proc, 'self'));
     await fs.mkdir(path.join(proc, 'cgroup/container'), { recursive: true });
     await fs.writeFile(path.join(proc, 'self/cgroup'), '0::/container\n');
@@ -54,17 +64,27 @@ async function main() {
     await fs.writeFile(path.join(proc, 'cgroup/memory.max'), '52428800');
     await fs.writeFile(path.join(proc, 'cgroup/container/cpu.max'), 'max 100000');
     time += 5000;
-    await cpu(1400);
+    await cpu(1500);
     await processFixture(100, 1, 50, ['node', 'server.js']);
     const limited = await sample();
+    assert.deepEqual(limited.groups.map(group => group.id), first.groups.map(group => group.id));
+    assert.equal(limited.groups.find(group => group.id === 'images').processes, 0);
+    assert.equal(limited.groups.find(group => group.id === 'images').cpuPercent, 0);
+    assert.equal(limited.groups.find(group => group.id === 'images').ramBytes, 0);
+    await processFixture(203, 200, 9999, ['ffmpeg', '-frames:v', '1', 'image2pipe'], 555);
+    time += 5000;
+    await cpu(1600);
+    const restartedImage = await sample();
+    assert.equal(restartedImage.groups.find(group => group.id === 'images').cpuPercent, null);
+    assert.equal(restartedImage.groups.find(group => group.id === 'images').processes, 1);
     assert.equal(limited.capacity, 1);
     assert.equal(limited.groups.find(group => group.id === 'web').cpuPercent, 20);
     assert.equal(limited.groups.find(group => group.id === 'web').ramPercent, 2);
     time += 20000;
-    await cpu(1600);
+    await cpu(1800);
     assert.equal((await sample()).groups.find(group => group.id === 'web').cpuPercent, null);
     time += 5000;
-    await cpu(1800);
+    await cpu(2000);
     await processFixture(100, 1, 9000, ['node', 'server.js'], 999);
     const reused = await sample();
     assert.equal(reused.groups.find(group => group.id === 'web').cpuPercent, null);
@@ -96,7 +116,7 @@ async function main() {
         if (filename.endsWith('environ')) return 'ONVIF_CAPTURE_EXTERNAL=true\0SECRET=not-for-output';
         return JSON.stringify({ checkedAt: new Date().toISOString(), cameras: { a: { checkedAt: new Date().toISOString(), recording: 'writing' } } });
       },
-      sampler: () => async () => ({ available: true, mode: 'separate', groups: [{ id: 'media' }] }),
+      sampler: () => async () => ({ available: true, mode: 'separate', groups: [{ id: 'media', processes: 1 }] }),
       wait: async () => {}, output: () => {},
     };
     const report = await checkCapture(checkOptions);
@@ -107,6 +127,7 @@ async function main() {
     await assert.rejects(checkCapture({ ...checkOptions, run: async () => ({ stdout: '100' }) }), /nicht getrennt/);
     await assert.rejects(checkCapture({ ...checkOptions, readFile: async () => '0' }), /Sperre/);
     await assert.rejects(checkCapture({ ...checkOptions, sampler: () => async () => ({ available: false }) }), /verifiziert/);
+    await assert.rejects(checkCapture({ ...checkOptions, sampler: () => async () => ({ available: true, mode: 'separate', groups: [{ id: 'media', processes: 0 }] }) }), /verifiziert/);
     await assert.rejects(checkCapture({ ...checkOptions, readFile: async filename => filename.endsWith('operations.json') ? JSON.stringify({ checkedAt: '2000-01-01' }) : checkOptions.readFile(filename) }), /veraltet/);
     console.log('Resource attribution: ownership, isolation, CPU deltas, PID reuse, cache and unavailable state passed.');
   } finally { await fs.rm(directory, { recursive: true, force: true }); }

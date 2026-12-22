@@ -19,7 +19,7 @@ export function normalizeResourceHistory(value: unknown, now = Date.now()): Reso
 
 export function appendResourceSample(history: ResourcePoint[], snapshot: ResourceSnapshot, now = Date.now()): ResourcePoint[] {
   if (!snapshot.available || !snapshot.groups.length) return normalizeResourceHistory(history, now);
-  const measuredCpu = snapshot.groups.filter(group => typeof group.cpuPercent === "number" && Number.isFinite(group.cpuPercent));
+  const measuredCpu = snapshot.groups.filter(group => group.processes !== 0 && typeof group.cpuPercent === "number" && Number.isFinite(group.cpuPercent));
   const ramComplete = snapshot.groups.every(group => Number.isFinite(group.ramPercent));
   const point = {
     timestamp: Date.parse(snapshot.sampledAt),

@@ -47,6 +47,8 @@ Die optionale automatische Netzwerksuche verwendet weiterhin die Web-API und kan
 
 ## Lastmessung und Prüfung des getrennten Betriebs (0.26.0)
 
+Ab 0.28.1 werden die zum Betriebsmodus passenden Node-Kategorien und die Kategorien MediaMTX, Wiedergabe/Export, Bildverarbeitung, Speicherprüfung sowie weitere Hilfsprozesse in fester Reihenfolge angezeigt. Nicht erfasste Hilfsprozesse ergeben 0 aktuelle Prozesse/RSS/CPU, keine übernommenen Altwerte. Ein späterer Prozessstart beginnt wieder mit unbekanntem CPU-Delta. Das Fehlen eines Bild-Hilfsprozesses sagt nichts über die Bildanalyse im gemeinsamen Node-Prozess aus. Platzhalter ohne Prozesse zählen nicht als gültige CPU-Erstmessung im Verlauf.
+
 Ab 0.28.0 zeigt die Ressourcenansicht einen 30-Minuten-Verlauf (CPU/RAM der erfassten App-Prozesse, nicht gesamte Hostlast). Stichproben kommen nur bei sichtbarer Ansicht alle fünf Sekunden hinzu. Maximal 361 Zeit-Buckets werden im Browser-Tab in `sessionStorage` gehalten, ohne Datenbank- oder Server-Hintergrundjob. Neuladen und Bereichswechsel erhalten den Verlauf im gleichen Tab; Pausen über 15 Sekunden und fehlende Werte unterbrechen die Linie. Neue/kurzlebige Prozesse können noch keine CPU-Messung beitragen. Das Einstellungsmenü scrollt nicht mehr separat oder feststehend; dafür dient das normale Seitenscrollen.
 
 Seit 0.27.1 sind **Kamerastatus**, **Aufnahmeprotokoll**, **Bewegungsdiagnose** und **CPU & RAM** direkt im Einstellungsmenü integriert, ohne zusätzliches Registermenü im Inhalt. Ressourcen sind direkt unter `/einstellungen#resources` erreichbar. Der alte Link `#operations` wird auf `#cameras` umgeschrieben. Auf kleineren Desktop-Bildschirmen bleibt das gesamte seitliche Menü durch Scrollen erreichbar.

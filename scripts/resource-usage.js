@@ -131,7 +131,11 @@ function createResourceSampler({ proc = '/proc', directory = process.cwd(), pid 
         } catch {}
       }
       previous = { total, counters, time: now() };
-      return { available: true, sampledAt, mode, capacity: effectiveCapacity, memoryBytes: effectiveMemory, groups: [...groups.values()].map(group => ({ ...group, cpuPercent: group.cpuPercent === null ? null : Math.round(group.cpuPercent * 10) / 10, ramPercent: Math.round(group.ramBytes / effectiveMemory * 1000) / 10 })), notes };
+      for (const category of new Set([...roots.values(), 'media', 'playback', 'images', 'storage', 'helpers'])) {
+        if (!groups.has(category)) groups.set(category, { id: category, label: labels[category], cpuPercent: 0, ramBytes: 0, ramPercent: 0, processes: 0, measuring: false });
+      }
+      const orderedGroups = Object.keys(labels).filter(category => groups.has(category)).map(category => groups.get(category));
+      return { available: true, sampledAt, mode, capacity: effectiveCapacity, memoryBytes: effectiveMemory, groups: orderedGroups.map(group => ({ ...group, cpuPercent: group.cpuPercent === null ? null : Math.round(group.cpuPercent * 10) / 10, ramPercent: Math.round(group.ramBytes / effectiveMemory * 1000) / 10 })), notes };
     } catch {
       return { available: false, sampledAt, mode: 'unknown', groups: [], notes: ['Prozessmessung nicht verfügbar (Berechtigungen, /proc oder Prozessgrenze prüfen).'] };
     }
