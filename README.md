@@ -4,7 +4,12 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.27.1: Ein einziges Einstellungsmenü
+## Neu in 0.28.0: Ressourcenverlauf & normales Seitenscrollen
+
+- **Einstellungen → CPU & RAM** aktualisiert sich alle fünf Sekunden und zeigt einen 30-Minuten-Linienverlauf für die erfassten App-Prozesse. Der Verlauf wird während der sichtbaren Ressourcenansicht aufgebaut und im aktuellen Browser-Tab zwischengespeichert; Messpausen werden nicht interpoliert. Keine dauerhafte Hintergrundmessung oder Datenbankschreiblast.
+- Das Einstellungsmenü besitzt keinen eigenen Scrollbereich mehr. Auf kleinen Bildschirmen scrollt ausschließlich die gesamte Seite; alle Menüpunkte bleiben erreichbar.
+
+## Seit 0.27.1: Ein einziges Einstellungsmenü
 
 - Kamerastatus, Aufnahmeprotokoll, Bewegungsdiagnose und CPU/RAM sind eigene Einträge im Einstellungsmenü. Die zweite Menüleiste im Inhalt entfällt; auf dem Smartphone stehen dieselben Einträge direkt in der Bereichsauswahl.
 - Direkte Links: `/einstellungen#cameras`, `#incidents`, `#decisions`, `#resources`. Alte `#operations`-Links führen weiterhin zum Kamerastatus. Der Kamerafilter erscheint nur in kamerabezogenen Ansichten, nicht bei globalen Ressourcen.

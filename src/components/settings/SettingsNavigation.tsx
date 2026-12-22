@@ -19,8 +19,8 @@ export type SettingsSection = typeof settingsSections[number]["id"];
 
 export function SettingsNavigation({ active, onSelect }: { active: SettingsSection; onSelect: (section: SettingsSection) => void }) {
   const { t } = useLanguage();
-  return <aside className="min-w-0 lg:sticky lg:top-24">
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:p-4">
+  return <aside className="min-w-0">
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 lg:p-4">
       <label htmlFor="settings-section" className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400 lg:hidden">{t("Bereich wählen", "Choose section")}</label>
       <select id="settings-section" aria-label={t("Einstellungsbereich", "Settings section")} value={active} onChange={event => onSelect(event.target.value as SettingsSection)} className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100 lg:hidden">
         {settingsSections.map(section => <option key={section.id} value={section.id}>{t(section.label[0], section.label[1])}</option>)}

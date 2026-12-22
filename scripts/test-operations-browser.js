@@ -44,7 +44,7 @@ async function main() {
         resourceRequests++;
         response.setHeader('content-type', 'application/json');
         response.statusCode = resourceFailed ? 503 : 200;
-        response.end(JSON.stringify({ available: true, sampledAt: now, mode: 'separate', groups: [{ id: 'media', label: 'Medienserver (Aufnahme + Live)', cpuPercent: 81, ramPercent: 12, ramBytes: 12582912, processes: 1, measuring: false }], notes: ['Geteilte Aufgaben bleiben gemeinsam.'] }));
+        response.end(JSON.stringify({ available: true, sampledAt: new Date().toISOString(), mode: 'separate', groups: [{ id: 'media', label: 'Medienserver (Aufnahme + Live)', cpuPercent: 81, ramPercent: 12, ramBytes: 12582912, processes: 1, measuring: false }], notes: ['Geteilte Aufgaben bleiben gemeinsam.'] }));
         return;
       }
       if (url.pathname === '/api/operations') {
@@ -107,6 +107,10 @@ async function main() {
     assert.equal(await page.getByRole('button', { name: 'CPU & RAM', exact: true }).count(), 0);
     assert.equal(await page.getByLabel('Diagnose nach Kamera filtern').count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Speichern', exact: true }).count(), 0);
+    const mobileChart = page.getByRole('img', { name: 'CPU- und RAM-Verlauf der App-Prozesse über 30 Minuten', exact: true });
+    await mobileChart.waitFor();
+    assert.ok((await mobileChart.boundingBox()).height >= 140);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.equal(healthRequests, 0);
     await page.getByLabel('Einstellungsbereich', { exact: true }).selectOption('health');
     await page.getByRole('region', { name: 'System- und Kameragesundheit' }).waitFor();
@@ -156,6 +160,30 @@ async function main() {
     }
     await page.getByText('Medienserver (Aufnahme + Live)', { exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, '#resources');
+    await page.getByRole('img', { name: 'CPU- und RAM-Verlauf der App-Prozesse über 30 Minuten', exact: true }).waitFor();
+    const requestsBeforeRefresh = resourceRequests;
+    await page.waitForTimeout(5500);
+    assert.ok(resourceRequests > requestsBeforeRefresh);
+    assert.ok(await page.locator('path[data-series="cpu"]').count() > 0);
+    assert.ok(await page.locator('path[data-series="ram"]').count() > 0);
+    const historyBeforeReload = await page.evaluate(() => JSON.parse(sessionStorage.getItem('onvifscanner.resource-history.v1')));
+    assert.ok(historyBeforeReload.length >= 2);
+    await page.reload();
+    await page.getByText('Medienserver (Aufnahme + Live)', { exact: true }).waitFor();
+    const historyAfterReload = await page.evaluate(() => JSON.parse(sessionStorage.getItem('onvifscanner.resource-history.v1')));
+    assert.ok(historyAfterReload.some(point => point.timestamp === historyBeforeReload[0].timestamp));
+    await page.setViewportSize({ width: 1440, height: 600 });
+    const menuLayout = await menu.evaluate(element => {
+      const aside = element.closest('aside');
+      return { position: getComputedStyle(aside).position, overflow: getComputedStyle(aside.firstElementChild).overflowY };
+    });
+    assert.equal(menuLayout.position, 'static');
+    assert.equal(menuLayout.overflow, 'visible');
+    await menu.getByRole('link', { name: /System- & Kameragesundheit/ }).click();
+    assert.ok(await page.evaluate(() => window.scrollY > 0));
+    await menu.getByRole('link', { name: /CPU & RAM/ }).click();
+    await page.getByText('Medienserver (Aufnahme + Live)', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 1440, height: 1000 });
     if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.UI_SCREENSHOT_DIR, 'settings-desktop.png'), fullPage: true });
     assert.deepEqual(errors, []);
     console.log('Settings and operations browser tests passed: mobile/desktop menus, deep links, reload/back, save in place, page scrolling, actual REC, diagnostics and inactive polling cleanup.');

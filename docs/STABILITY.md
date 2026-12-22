@@ -47,6 +47,8 @@ Die optionale automatische Netzwerksuche verwendet weiterhin die Web-API und kan
 
 ## Lastmessung und Prüfung des getrennten Betriebs (0.26.0)
 
+Ab 0.28.0 zeigt die Ressourcenansicht einen 30-Minuten-Verlauf (CPU/RAM der erfassten App-Prozesse, nicht gesamte Hostlast). Stichproben kommen nur bei sichtbarer Ansicht alle fünf Sekunden hinzu. Maximal 361 Zeit-Buckets werden im Browser-Tab in `sessionStorage` gehalten, ohne Datenbank- oder Server-Hintergrundjob. Neuladen und Bereichswechsel erhalten den Verlauf im gleichen Tab; Pausen über 15 Sekunden und fehlende Werte unterbrechen die Linie. Neue/kurzlebige Prozesse können noch keine CPU-Messung beitragen. Das Einstellungsmenü scrollt nicht mehr separat oder feststehend; dafür dient das normale Seitenscrollen.
+
 Seit 0.27.1 sind **Kamerastatus**, **Aufnahmeprotokoll**, **Bewegungsdiagnose** und **CPU & RAM** direkt im Einstellungsmenü integriert, ohne zusätzliches Registermenü im Inhalt. Ressourcen sind direkt unter `/einstellungen#resources` erreichbar. Der alte Link `#operations` wird auf `#cameras` umgeschrieben. Auf kleineren Desktop-Bildschirmen bleibt das gesamte seitliche Menü durch Scrollen erreichbar.
 
 Ab 0.27.0 ist die Einstellung eine normale Seite unter `/einstellungen`. Das Menü führt zu Allgemein, Benachrichtigungen, Sicherheit, Backup, Betriebsstatus und Kameragesundheit. Direkte Links auf `#operations` und `#health` bleiben beim Neuladen erhalten. Es gibt keine modale Scrollsperre; auf dem Smartphone wird der Bereich über eine native Auswahl gewechselt. Diagnose-Polling endet beim Bereichswechsel oder Verlassen der Seite.
