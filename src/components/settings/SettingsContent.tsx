@@ -138,7 +138,9 @@ export function SettingsContent() {
 
   useEffect(() => {
     const syncSection = () => {
-      const section = window.location.hash.slice(1);
+      const hash = window.location.hash.slice(1);
+      const section = hash === "operations" ? "cameras" : hash;
+      if (hash === "operations") window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}#cameras`);
       setActiveTab(settingsSections.find(item => item.id === section)?.id || "general");
     };
     syncSection();
@@ -574,6 +576,7 @@ export function SettingsContent() {
   }
 
   const currentSection = settingsSections.find(section => section.id === activeTab) || settingsSections[0];
+  const operationView = (["cameras", "incidents", "decisions", "resources"] as const).find(view => view === activeTab);
 
   return (
     <div className="mx-auto w-full max-w-[1440px] space-y-5 pb-6 sm:space-y-7" data-pull-to-refresh-ignore="true">
@@ -614,7 +617,7 @@ export function SettingsContent() {
             </div>
           ) : (
             <div className="space-y-6">
-              {activeTab === "operations" && <section aria-label="Betriebsstatus"><OperationsPanel open hideSummary scrollable={false} /></section>}
+              {operationView && <OperationsPanel open hideSummary scrollable={false} view={operationView} />}
               {activeTab === "health" && <HealthDashboardModal isOpen embedded />}
               {/* ───────────────── TAB: GENERAL (Sprache, Zeitzone, Cleanup) ───────────────── */}
               {activeTab === "general" && (
@@ -1450,7 +1453,7 @@ export function SettingsContent() {
           )}
         </div>
 
-        {activeTab !== "operations" && activeTab !== "health" && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/50 px-4 py-4 sm:px-6">
+        {!operationView && activeTab !== "health" && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/50 px-4 py-4 sm:px-6">
           <span className="text-xs text-slate-500">{t("Änderungen mit Speichern übernehmen.", "Apply changes by saving.")}</span>
             <button
               type="button"

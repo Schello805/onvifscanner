@@ -47,6 +47,8 @@ Die optionale automatische Netzwerksuche verwendet weiterhin die Web-API und kan
 
 ## Lastmessung und Prüfung des getrennten Betriebs (0.26.0)
 
+Seit 0.27.1 sind **Kamerastatus**, **Aufnahmeprotokoll**, **Bewegungsdiagnose** und **CPU & RAM** direkt im Einstellungsmenü integriert, ohne zusätzliches Registermenü im Inhalt. Ressourcen sind direkt unter `/einstellungen#resources` erreichbar. Der alte Link `#operations` wird auf `#cameras` umgeschrieben. Auf kleineren Desktop-Bildschirmen bleibt das gesamte seitliche Menü durch Scrollen erreichbar.
+
 Ab 0.27.0 ist die Einstellung eine normale Seite unter `/einstellungen`. Das Menü führt zu Allgemein, Benachrichtigungen, Sicherheit, Backup, Betriebsstatus und Kameragesundheit. Direkte Links auf `#operations` und `#health` bleiben beim Neuladen erhalten. Es gibt keine modale Scrollsperre; auf dem Smartphone wird der Bereich über eine native Auswahl gewechselt. Diagnose-Polling endet beim Bereichswechsel oder Verlassen der Seite.
 
 Seit 0.26.1 liegen alle folgenden Diagnoseansichten unter **Einstellungen → Betriebsstatus**. Die Stream- und Verbindungsübersicht liegt unter **Einstellungen → System- & Kameragesundheit**, nicht mehr als eigener Menüknopf oder zusätzliches Modal. Die Monitorseite behält ihre kompakten, weiterhin aktualisierten REC-Nachweise.

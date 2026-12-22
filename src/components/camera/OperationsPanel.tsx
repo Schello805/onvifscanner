@@ -6,6 +6,7 @@ import { ResourceBreakdown } from "./ResourceBreakdown";
 import { useOperationsSnapshot } from "./useOperationsSnapshot";
 
 type Snapshot = OperationsSnapshot & { load?: { level: string; analysisFactor: number; cpuPercent: number; ramPercent: number } };
+export type OperationView = "cameras" | "incidents" | "decisions" | "resources";
 export const recordingLabels: Record<CameraOperation["recording"], string> = {
   writing: "Schreibt", starting: "Wird geprüft", idle: "Wartet auf Bewegung", paused: "Zeitpause", off: "Aus", stalled: "Kein Dateiwachstum", gap: "Aufnahmelücke", unreadable: "Clip nicht lesbar", storage_offline: "Speicher offline", unknown: "Unbekannt",
 };
@@ -19,14 +20,17 @@ export function OperationsPanel({
   open,
   hideSummary = false,
   scrollable = true,
+  view,
 }: {
   onSnapshot?: (snapshot: Snapshot) => void;
   open?: boolean;
   hideSummary?: boolean;
   scrollable?: boolean;
+  view?: OperationView;
 }) {
   const { snapshot, unavailable } = useOperationsSnapshot(onSnapshot);
-  const [tab, setTab] = useState("cameras");
+  const [selectedTab, setTab] = useState("cameras");
+  const tab = view || selectedTab;
   const [cameraId, setCameraId] = useState("");
   const [expanded, setExpanded] = useState(Boolean(open));
   const cameras = Object.values(snapshot?.cameras || {}).sort((left, right) => left.cameraName.localeCompare(right.cameraName, "de", { numeric: true }));
@@ -36,13 +40,15 @@ export function OperationsPanel({
   const panelBody = (
     <div className={`space-y-3 ${hideSummary ? "" : "border-t border-slate-800"} p-3`}>
       {unavailable && <p role="status" className="text-amber-300">Betriebsstatus nicht aktuell. Letzte Diagnosewerte bleiben sichtbar.</p>}
-      <p>REC bedeutet nachgewiesenes Dateiwachstum, nicht nur eine aktivierte Aufnahme. Die Clipprüfung dekodiert ein einzelnes Bild, nicht den gesamten Clip.</p>
-      <div className="flex flex-wrap gap-2">
+      {tab === "cameras" && <p>REC bedeutet nachgewiesenes Dateiwachstum, nicht nur eine aktivierte Aufnahme. Die Clipprüfung dekodiert ein einzelnes Bild, nicht den gesamten Clip.</p>}
+      {(tab !== "resources" || !view) && <div className="flex flex-wrap gap-2">
+        {tab !== "resources" && <>
         <select aria-label="Diagnose nach Kamera filtern" value={cameraId} onChange={event => setCameraId(event.target.value)} className="min-h-10 rounded border border-slate-700 bg-slate-950 px-2">
           <option value="">Alle Kameras</option>{cameras.map(camera => <option key={camera.id} value={camera.id}>{camera.cameraName}</option>)}
         </select>
-        {[["cameras", "Kamerastatus"], ["incidents", "Aufnahmeprotokoll"], ["decisions", "Bewegungsdiagnose"], ["resources", "CPU & RAM"]].map(([value, label]) => <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)} className={`min-h-10 rounded border px-3 ${tab === value ? "border-cyan-500 text-cyan-200" : "border-slate-700"}`}>{label}</button>)}
-      </div>
+        </>}
+        {!view && [["cameras", "Kamerastatus"], ["incidents", "Aufnahmeprotokoll"], ["decisions", "Bewegungsdiagnose"], ["resources", "CPU & RAM"]].map(([value, label]) => <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)} className={`min-h-10 rounded border px-3 ${tab === value ? "border-cyan-500 text-cyan-200" : "border-slate-700"}`}>{label}</button>)}
+      </div>}
       <div className={scrollable ? "max-h-96 space-y-2 overflow-y-auto overscroll-contain" : "space-y-2"}>
         {tab === "resources" && <ResourceBreakdown active={hideSummary ? Boolean(open) : expanded} />}
         {tab === "cameras" && cameras.filter(camera => !cameraId || camera.id === cameraId).map(camera => <div key={camera.id} className="rounded border border-slate-700 p-3">
@@ -66,6 +72,7 @@ export function OperationsPanel({
 
   if (hideSummary) {
     if (!open) return null;
+    if (view) return <div className="text-xs leading-relaxed text-slate-300">{panelBody}</div>;
     return (
       <div className="mt-2 rounded-xl border border-slate-700/70 bg-slate-900/75 text-xs text-slate-300 shadow-lg">
         {panelBody}

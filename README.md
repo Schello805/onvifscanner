@@ -4,7 +4,12 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.27.0: Eigene Einstellungsseite
+## Neu in 0.27.1: Ein einziges Einstellungsmenü
+
+- Kamerastatus, Aufnahmeprotokoll, Bewegungsdiagnose und CPU/RAM sind eigene Einträge im Einstellungsmenü. Die zweite Menüleiste im Inhalt entfällt; auf dem Smartphone stehen dieselben Einträge direkt in der Bereichsauswahl.
+- Direkte Links: `/einstellungen#cameras`, `#incidents`, `#decisions`, `#resources`. Alte `#operations`-Links führen weiterhin zum Kamerastatus. Der Kamerafilter erscheint nur in kamerabezogenen Ansichten, nicht bei globalen Ressourcen.
+
+## Seit 0.27.0: Eigene Einstellungsseite
 
 - Das Zahnrad öffnet jetzt **`/einstellungen`**, kein Modal mehr. Desktop: seitliches Menü mit Symbolen und Beschreibungen; Smartphone: kompakte Bereichsauswahl und normales Seitenscrollen.
 - Alle sechs Bereiche bleiben erhalten. Direkte Links wie `/einstellungen#operations` und `/einstellungen#health` funktionieren auch nach Neuladen und mit Browser-Zurück.

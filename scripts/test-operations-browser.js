@@ -96,9 +96,17 @@ async function main() {
     assert.equal(resourceRequests, closedRequests);
     resourceFailed = false;
     await page.getByRole('button', { name: 'Einstellungen öffnen', exact: true }).click();
-    await page.getByLabel('Einstellungsbereich', { exact: true }).selectOption('operations');
-    await page.getByRole('button', { name: 'CPU & RAM', exact: true }).click();
+    await page.getByLabel('Einstellungsbereich', { exact: true }).selectOption('cameras');
+    await page.getByLabel('Diagnose nach Kamera filtern').waitFor();
+    await page.getByLabel('Einstellungsbereich', { exact: true }).selectOption('incidents');
+    await page.getByText('Aufnahmelücke entdeckt', { exact: true }).waitFor();
+    await page.getByLabel('Einstellungsbereich', { exact: true }).selectOption('decisions');
+    await page.getByText('Veränderte Fläche unter Schwelle', { exact: true }).waitFor();
+    await page.getByLabel('Einstellungsbereich', { exact: true }).selectOption('resources');
     await page.getByText('Medienserver (Aufnahme + Live)', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'CPU & RAM', exact: true }).count(), 0);
+    assert.equal(await page.getByLabel('Diagnose nach Kamera filtern').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Speichern', exact: true }).count(), 0);
     assert.equal(healthRequests, 0);
     await page.getByLabel('Einstellungsbereich', { exact: true }).selectOption('health');
     await page.getByRole('region', { name: 'System- und Kameragesundheit' }).waitFor();
@@ -120,6 +128,9 @@ async function main() {
     await page.goBack();
     await page.waitForFunction(() => document.getElementById('settings-section').value === 'general');
     const base = `http://127.0.0.1:${server.address().port}`;
+    await page.goto(`${base}/einstellungen#operations`);
+    await page.getByLabel('Diagnose nach Kamera filtern').waitFor();
+    assert.equal(new URL(page.url()).hash, '#cameras');
     await page.goto(`${base}/einstellungen#health`);
     await page.getByRole('region', { name: 'System- und Kameragesundheit' }).waitFor();
     await page.reload();
@@ -135,10 +146,16 @@ async function main() {
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
     const menu = page.getByRole('navigation', { name: 'Einstellungsmenü', exact: true });
-    await menu.getByRole('link', { name: /Betriebsstatus/ }).click();
-    await page.getByRole('button', { name: 'CPU & RAM', exact: true }).click();
+    assert.equal(await menu.getByRole('link').count(), 9);
+    assert.equal(await menu.getByRole('link', { name: /Betriebsstatus/ }).count(), 0);
+    for (const label of ['Kamerastatus', 'Aufnahmeprotokoll', 'Bewegungsdiagnose', 'CPU & RAM']) {
+      const link = menu.getByRole('link', { name: new RegExp(label) });
+      await link.click();
+      assert.equal(await link.getAttribute('aria-current'), 'page');
+      assert.equal(await page.getByRole('button', { name: label, exact: true }).count(), 0);
+    }
     await page.getByText('Medienserver (Aufnahme + Live)', { exact: true }).waitFor();
-    assert.equal(await menu.getByRole('link', { name: /Betriebsstatus/ }).getAttribute('aria-current'), 'page');
+    assert.equal(new URL(page.url()).hash, '#resources');
     if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.UI_SCREENSHOT_DIR, 'settings-desktop.png'), fullPage: true });
     assert.deepEqual(errors, []);
     console.log('Settings and operations browser tests passed: mobile/desktop menus, deep links, reload/back, save in place, page scrolling, actual REC, diagnostics and inactive polling cleanup.');
