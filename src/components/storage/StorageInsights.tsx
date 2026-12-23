@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
+import { ChevronDown, ArrowRight } from "lucide-react";
 
 export type StorageInsightTarget = {
   id: string; name: string; enabled: boolean; minFreeSpaceGb: number; alertsEnabled?: boolean;
@@ -27,14 +29,42 @@ export function summarizeStorage(targets: StorageInsightTarget[]) {
     free: [...volumes.values()].reduce((sum, target) => sum + target.stats.freeBytes, 0), volumes: volumes.size,
     ready: targets.filter(target => target.enabled && target.stats.isOnline && target.stats.writable).length,
     writing: writing.size,
-    problems: targets.filter(target => target.enabled && (!target.stats.isOnline || !target.stats.writable || target.stats.usagePercent >= 85 || target.stats.freeBytes < target.minFreeSpaceGb * 1024 ** 3)).length,
+    problems: storageIssues(targets).length,
   };
+}
+
+export function storageIssues(targets: StorageInsightTarget[]) {
+  return targets.flatMap(target => {
+    if (!target.enabled) return [];
+    const reasons: string[] = [];
+    if (!target.stats.isOnline) reasons.push('Speicher nicht erreichbar oder nicht eingehängt. Verbindung und Mount prüfen.');
+    else {
+      if (!target.stats.writable) reasons.push('Keine Schreibrechte. Berechtigungen oder Schreibschutz prüfen.');
+      if (target.stats.usagePercent >= 85) reasons.push(`Belegung ${target.stats.usagePercent}%: Die Warnschwelle von 85% ist erreicht.`);
+      if (target.stats.freeBytes < target.minFreeSpaceGb * 1024 ** 3) reasons.push(`${storageBytes(target.stats.freeBytes)} frei – weniger als der eingestellte Puffer von ${storageBytes(target.minFreeSpaceGb * 1024 ** 3)}. Platz schaffen oder den Puffer in den Speicher-Einstellungen prüfen.`);
+    }
+    return reasons.length ? [{ id: target.id, name: target.name, reasons }] : [];
+  });
 }
 
 export function StorageOverview({ targets }: { targets: StorageInsightTarget[] }) {
   const summary = summarizeStorage(targets);
-  return <section aria-label="Speicherübersicht" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-    {[["Freier Platz", summary.volumes ? storageBytes(summary.free) : "—", `${summary.volumes} erreichbare Dateisysteme; doppelte Pfade nicht mehrfach gezählt`], ["Speicherziele bereit", `${summary.ready} / ${targets.length}`, "Aktiv, erreichbar und beschreibbar"], ["Schreibende Kameras", summary.writing, "Aktueller Dateiwachstumsnachweis, nicht nur aktiviert"], ["Hinweise", summary.problems, summary.problems ? "Verbindung, Schreibrechte oder freien Platz prüfen" : "Keine aktuell erkannten Speicherprobleme"]].map(([label, value, detail]) => <div key={label} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 sm:p-4"><p className="text-xs text-slate-400">{label}</p><p className={`mt-2 text-2xl font-bold tabular-nums ${label === "Hinweise" && summary.problems ? "text-amber-300" : "text-cyan-200"}`}>{value}</p><p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-500 sm:line-clamp-none" title={String(detail)}>{detail}</p></div>)}
+  const issues = storageIssues(targets);
+  const [issuesOpen, setIssuesOpen] = useState(false);
+  return <section aria-label="Speicherübersicht" className="space-y-3">
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    {[["Freier Platz", summary.volumes ? storageBytes(summary.free) : "—", `${summary.volumes} erreichbare Dateisysteme; doppelte Pfade nicht mehrfach gezählt`], ["Speicherziele bereit", `${summary.ready} / ${targets.length}`, "Aktiv, erreichbar und beschreibbar"], ["Schreibende Kameras", summary.writing, "Aktueller Dateiwachstumsnachweis, nicht nur aktiviert"]].map(([label, value, detail]) => <div key={label} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 sm:p-4"><p className="text-xs text-slate-400">{label}</p><p className="mt-2 text-2xl font-bold tabular-nums text-cyan-200">{value}</p><p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-500 sm:line-clamp-none" title={String(detail)}>{detail}</p></div>)}
+    <button type="button" aria-expanded={issuesOpen} aria-controls="storage-issues" onClick={() => setIssuesOpen(value => !value)} className={`group rounded-2xl border bg-slate-900/70 p-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 sm:p-4 ${issues.length ? 'border-amber-500/30 hover:border-amber-400 hover:bg-amber-500/10' : 'border-slate-800 hover:border-cyan-500/50'}`}>
+      <span className="block text-xs text-slate-400">Hinweise</span><span className={`mt-2 block text-2xl font-bold tabular-nums ${issues.length ? 'text-amber-300' : 'text-cyan-200'}`}>{summary.problems}</span>
+      <span className="mt-1 flex min-h-6 items-center justify-between gap-2 text-xs font-medium text-slate-200">{issuesOpen ? 'Hinweise schließen' : 'Hinweise ansehen'}<ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${issuesOpen ? 'rotate-180' : ''}`} /></span>
+    </button>
+    </div>
+    {issuesOpen && <section id="storage-issues" aria-label="Speicherhinweise" className="space-y-3 rounded-2xl border border-amber-500/25 bg-slate-900/70 p-4">
+      <h2 className="text-sm font-semibold text-slate-100">{issues.length ? `${issues.length} Speicherziel(e) mit Hinweisen` : 'Keine aktuellen Speicherhinweise'}</h2>
+      {issues.map(issue => <article key={issue.id} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><h3 className="text-sm font-semibold text-slate-100">{issue.name}</h3><ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-amber-200">{issue.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
+        <a href={`#storage-${issue.id}`} onClick={() => { const card = document.getElementById(`storage-${issue.id}`); const details = card?.querySelector('details'); if (details) details.open = true; }} className="mt-2 inline-flex min-h-11 items-center gap-2 text-xs font-semibold text-cyan-300 underline underline-offset-4">Zum Speicherziel<ArrowRight className="h-4 w-4" /></a>
+      </article>)}
+    </section>}
   </section>;
 }
 

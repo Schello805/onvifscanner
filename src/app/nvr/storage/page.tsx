@@ -747,7 +747,9 @@ export default function StorageManagementPage() {
             return (
               <div
                 key={target.id}
-                className="group relative flex flex-col justify-between rounded-2xl border border-slate-800 bg-gradient-to-b from-slate-900/90 to-slate-950 p-5 shadow-xl transition-all hover:border-slate-700"
+                id={`storage-${target.id}`}
+                tabIndex={-1}
+                className="group relative flex scroll-mt-24 flex-col justify-between rounded-2xl border border-slate-800 bg-gradient-to-b from-slate-900/90 to-slate-950 p-5 shadow-xl transition-all hover:border-slate-700 target:border-amber-400/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
               >
                 <div>
                   {/* Top Bar with Name & Status */}

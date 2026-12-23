@@ -16,7 +16,7 @@ async function main() {
     } }] });
     const now = Date.now();
     const target = { id: 'one', name: 'NVR', path: '/mnt/recordings', enabled: true, isDefault: true, maxDays: 14, minFreeSpaceGb: 10, assignedCamerasCount: 1, alertsEnabled: false, assignedCameras: [{ id: 'camera', name: 'Garage', isRecording: true }], defaultCameras: [], stats: { exists: true, writable: true, isOnline: true, volumeId: 'disk', totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3, usedBytes: 50 * 1024 ** 3, usagePercent: 50, recordingsCount: 100, recordingsSizeBytes: 20 * 1024 ** 3, estimatedDailyBytes: 5 * 1024 ** 3, estimatedDaysRemaining: 10, cameraUsage: [{ cameraId: 'camera', bytes: 20 * 1024 ** 3, files: 100, last24hBytes: 5 * 1024 ** 3 }] }, telemetry: { checkedAt: now, state: 'healthy', history: [120000, 60000, 0].map(offset => ({ timestamp: now - offset, usedPercent: 50 })) } };
-    const targets = [target, { ...target, id: 'two', name: 'Zweiter Pfad', path: '/mnt/other', isDefault: false }, { ...target, id: 'offline', name: 'NAS offline', assignedCameras: [], stats: { ...target.stats, volumeId: 'offline', exists: false, isOnline: false, writable: false, totalBytes: 0, freeBytes: 0, error: 'Speicher nicht erreichbar' } }];
+    const targets = [target, { ...target, id: 'two', name: 'Zweiter Pfad', path: '/mnt/other', isDefault: false, minFreeSpaceGb: 60 }, { ...target, id: 'offline', name: 'NAS offline', assignedCameras: [], stats: { ...target.stats, volumeId: 'offline', exists: false, isOnline: false, writable: false, totalBytes: 0, freeBytes: 0, error: 'Speicher nicht erreichbar' } }];
     const actions = [];
     const cleanupPaths = [];
     let failed = false;
@@ -55,6 +55,18 @@ async function main() {
     await overview.getByText('50.0 GB', { exact: true }).waitFor();
     await overview.getByText('2 / 3', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    const hintsButton = page.getByRole('button', { name: /Hinweise ansehen/ });
+    assert.equal(await hintsButton.getAttribute('aria-expanded'), 'false');
+    await hintsButton.click();
+    const hints = page.getByRole('region', { name: 'Speicherhinweise', exact: true });
+    await hints.getByText(/weniger als der eingestellte Puffer von 60.0 GB/).waitFor();
+    await hints.getByText(/Speicher nicht erreichbar oder nicht eingehängt/).waitFor();
+    await hints.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Zweiter Pfad', exact: true }) }).getByRole('link', { name: 'Zum Speicherziel', exact: true }).click();
+    assert.equal(new URL(page.url()).hash, '#storage-two');
+    assert.equal(await page.locator('#storage-two details').evaluate(element => element.open), true);
+    await page.getByRole('button', { name: /Hinweise schließen/ }).focus();
+    await page.keyboard.press('Enter');
+    await hints.waitFor({ state: 'hidden' });
     await page.getByText('Details, Kameraverbrauch & Warnungen', { exact: true }).first().click();
     await page.getByRole('img', { name: 'Speicherverlauf NVR', exact: true }).waitFor();
     assert.equal(await page.getByRole('link', { name: 'Aufnahme einstellen', exact: true }).first().getAttribute('href'), '/?editCamera=camera');

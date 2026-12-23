@@ -4,7 +4,11 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.30.0: Speicher-Dashboard & sichere Bereinigung
+## Neu in 0.30.1: Speicherhinweise direkt öffnen
+
+- Die Hinweise-Kachel ist jetzt ein erkennbarer Button mit „Hinweise ansehen“. Ein Klick öffnet konkrete Ursachen je Speicherziel, inklusive freiem Platz und eingestelltem Puffer. „Zum Speicherziel“ springt zur betreffenden Karte und öffnet deren Details. Anzahl und Ursachen verwenden dieselbe Logik.
+
+## Seit 0.30.0: Speicher-Dashboard & sichere Bereinigung
 
 - Kompakte Übersicht: freier Platz ohne doppelte Zählung gleicher Dateisysteme, bereite Ziele, tatsächlich schreibende Kameras und Probleme. Aufklappbare Laufwerksdetails statt dauerhaft sichtbarer Technikblöcke; fehlgeschlagene Aktualisierungen leeren die Seite nicht.
 - Verbrauch je Kamera: Archivgröße und Dateien mit Änderung innerhalb der letzten 24 Stunden, inklusive Link zur Kamera-/Aufnahmekonfiguration. Die Archivzählung wird bis zu einer Minute zwischengespeichert, Kapazitätswerte separat aktualisiert.

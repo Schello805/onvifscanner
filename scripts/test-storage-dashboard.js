@@ -99,6 +99,13 @@ async function main() {
     const sample = { id: 'one', name: 'one', enabled: true, minFreeSpaceGb: 0, stats: { isOnline: true, writable: true, volumeId: 'disk', totalBytes: 1000, freeBytes: 900, usagePercent: 10 }, assignedCameras: [{ id: 'camera', isRecording: true }] };
     const summary = loaded.exports.summarizeStorage([sample, { ...sample, id: 'two' }]);
     assert.equal(summary.free, 900); assert.equal(summary.writing, 1); assert.equal(summary.ready, 2);
+    const reserve = { ...sample, minFreeSpaceGb: 10, stats: { ...sample.stats, totalBytes: 20 * 1024 ** 3, freeBytes: 9.3 * 1024 ** 3, usagePercent: 52 } };
+    assert.equal(loaded.exports.storageIssues([reserve]).length, 1);
+    assert.match(loaded.exports.storageIssues([reserve])[0].reasons[0], /9.3 GB.*10.0 GB/);
+    assert.equal(loaded.exports.summarizeStorage([reserve]).problems, 1);
+    assert.equal(loaded.exports.storageIssues([{ ...reserve, enabled: false }]).length, 0);
+    assert.equal(loaded.exports.storageIssues([{ ...reserve, stats: { ...reserve.stats, isOnline: false } }])[0].reasons.length, 1);
+    assert.equal(loaded.exports.storageIssues([sample]).length, 0);
     console.log('Storage dashboard passed: non-destructive previews, exact/revalidated deletions, token expiry/replay, protected/outside files, usage, volume deduplication, alert opt-in, recovery and ntfy.');
   } finally { await observer?.stop(); await fs.rm(directory, { recursive: true, force: true }); }
 }
