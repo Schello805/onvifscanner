@@ -5,8 +5,6 @@ import type { ResourceSnapshot } from "@/lib/resourceUsage";
 import { appendResourceSample, normalizeResourceHistory, RESOURCE_INTERVAL_MS, type ResourcePoint } from "@/lib/resourceHistory";
 import { ResourceHistoryChart } from "./ResourceHistoryChart";
 
-const historyKey = "onvifscanner.resource-history.v1";
-
 function UsageBar({ label, value }: { label: string; value: number | null }) {
   return <div className="flex items-center gap-2">
     <span className="w-9">{label}</span>
@@ -22,14 +20,7 @@ export function ResourceBreakdown({ active }: { active: boolean }) {
   const [failed, setFailed] = useState(false);
   const [history, setHistory] = useState<ResourcePoint[]>([]);
   const [now, setNow] = useState(0);
-  useEffect(() => {
-    try { setHistory(normalizeResourceHistory(JSON.parse(window.sessionStorage.getItem(historyKey) || "[]"))); } catch {}
-    setNow(Date.now());
-  }, []);
-  useEffect(() => {
-    if (!history.length) return;
-    try { window.sessionStorage.setItem(historyKey, JSON.stringify(history)); } catch {}
-  }, [history]);
+  useEffect(() => { setNow(Date.now()); }, []);
   useEffect(() => {
     if (!active) return;
     let disposed = false;
@@ -47,8 +38,8 @@ export function ResourceBreakdown({ active }: { active: boolean }) {
         const data = await response.json() as ResourceSnapshot;
         if (!disposed) {
           const receivedAt = Date.now();
-          setSnapshot(data); setFailed(false); setNow(receivedAt);
-          setHistory(previous => appendResourceSample(previous, data, receivedAt));
+          setSnapshot(data); setFailed(Boolean(data.samplingError)); setNow(receivedAt);
+          setHistory(previous => data.backgroundCollection ? normalizeResourceHistory(data.history, receivedAt) : appendResourceSample(previous, data, receivedAt));
         }
       } catch { if (!disposed) setFailed(true); }
       finally { window.clearTimeout(deadline); pending = false; }
@@ -61,8 +52,9 @@ export function ResourceBreakdown({ active }: { active: boolean }) {
   return <section aria-label="Ressourcen nach Aufgabe" className="space-y-3">
     <p>{snapshot?.mode === "separate" ? "Aufnahme-Dienst getrennt vom Webserver" : snapshot?.mode === "combined" ? "Webserver und Analyse laufen gemeinsam" : "Capture-Trennung nicht nachgewiesen"}</p>
     {failed && <p role="status" className="text-amber-300">Messung nicht aktuell; letzte Werte bleiben sichtbar.</p>}
+    {snapshot?.persistenceError && <p role="status" className="text-amber-300">Verlauf derzeit nur im Server-Arbeitsspeicher: Lokale Speicherung fehlgeschlagen. Dateirechte und freien Speicher im App-Datenverzeichnis prüfen.</p>}
     {!snapshot && !failed && <p>Messung wird geladen …</p>}
-    {now > 0 && <ResourceHistoryChart points={history} now={now} />}
+    {now > 0 && <ResourceHistoryChart points={history} now={now} backgroundCollection={snapshot?.backgroundCollection} />}
     {snapshot?.groups.map(group => <div key={group.id} data-resource-group={group.id} className="space-y-2 rounded border border-slate-700 p-3">
       <strong>{group.label}</strong><span> · {group.processes} Prozess(e) · {(group.ramBytes / 1048576).toFixed(1)} MiB RSS</span>
       <UsageBar label="CPU" value={group.cpuPercent} /><UsageBar label="RAM" value={group.ramPercent} />
@@ -70,6 +62,6 @@ export function ResourceBreakdown({ active }: { active: boolean }) {
       {group.measuring && <p>Neue Prozesse: CPU-Messung ab dem nächsten Intervall.</p>}
     </div>)}
     {snapshot?.notes.map(note => <p key={note} className="text-slate-400">{note}</p>)}
-    {snapshot && <p className="text-slate-400">Stand: {new Date(snapshot.sampledAt).toLocaleTimeString("de-DE")} · Automatisch alle 5 Sekunden bei geöffneter, sichtbarer Ansicht.</p>}
+    {snapshot && <p className="text-slate-400">Stand: {new Date(snapshot.sampledAt).toLocaleTimeString("de-DE")} · {snapshot.backgroundCollection ? "Servermessung alle 5 Sekunden, auch bei geschlossener Seite. Anzeige alle 5 Sekunden aktualisiert." : "Hintergrundmessung nicht aktiv. Nur Abrufmessung; für dauerhafte Erfassung die App über npm start starten."}</p>}
   </section>;
 }

@@ -6,6 +6,8 @@ const { transformSync } = require('esbuild');
 
 const filename = path.resolve('src/lib/resourceHistory.ts');
 const loaded = new Module(filename, module);
+loaded.filename = filename;
+loaded.paths = Module._nodeModulePaths(path.dirname(filename));
 loaded._compile(transformSync(fs.readFileSync(filename, 'utf8'), { loader: 'ts', format: 'cjs' }).code, filename);
 const { normalizeResourceHistory, appendResourceSample, resourceLineSegments, RESOURCE_HISTORY_MS, RESOURCE_HISTORY_LIMIT } = loaded.exports;
 const now = 12 * 60 * 60 * 1000;

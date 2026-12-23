@@ -4,7 +4,13 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.28.2: Kompakter Einstellungskopf
+## Neu in 0.29.0: Ressourcenmessung ohne geöffneten Browser
+
+- Der laufende Webdienst sammelt CPU/RAM alle fünf Sekunden – unabhängig davon, ob die App im Browser geöffnet ist. Die API liest denselben Sammler, statt pro Browser eine zusätzliche Messung zu starten.
+- Die letzten 30 Minuten liegen lokal in `data/resource-history.json`: atomarer Checkpoint alle 30 Sekunden und beim sauberen Beenden. Nach einem Neustart wird der noch gültige Verlauf wiederhergestellt; bei einem Absturz können bis zu 30 Sekunden fehlen. Es werden nur aggregierte Prozentwerte gespeichert, keine Kamerabilder oder Zugangsdaten.
+- Speicherfehler werden in der Ressourcenansicht angezeigt; die aktuelle Messung läuft im Arbeitsspeicher weiter. Der Sammler läuft mit `npm start`/dem bestehenden systemd-Webdienst. Ohne laufenden Webdienst gibt es keine neuen Messungen; `next dev` allein bietet nur Abrufmessung.
+
+## Seit 0.28.2: Kompakter Einstellungskopf
 
 - Einzeiliger, flacher Titelbereich statt großem Banner: ohne Untertitel und NVR-Badge, mit kleineren Abständen auf Desktop und Smartphone.
 

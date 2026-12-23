@@ -8,6 +8,7 @@ const { chromium } = require('playwright');
 async function main() {
   let server;
   let browser;
+  let historyTimer;
   try {
     const stylesheet = await require('postcss')([require('tailwindcss')('./tailwind.config.ts'), require('autoprefixer')]).process(await fs.readFile('src/app/globals.css', 'utf8'), { from: 'src/app/globals.css' });
     const bundle = await esbuild.build({ stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
@@ -27,6 +28,8 @@ async function main() {
     let resourceRequests = 0;
     let resourceFailed = false;
     let imageActive = false;
+    const resourceHistory = [120000, 90000, 60000].map(offset => ({ timestamp: Date.now() - offset, cpu: 50, ram: 12 }));
+    historyTimer = setInterval(() => { resourceHistory.push({ timestamp: Date.now(), cpu: 81, ram: 12 }); if (resourceHistory.length > 361) resourceHistory.shift(); }, 5000);
     let healthRequests = 0;
     let settingsWrites = 0;
     const previewRequests = [];
@@ -45,7 +48,7 @@ async function main() {
         resourceRequests++;
         response.setHeader('content-type', 'application/json');
         response.statusCode = resourceFailed ? 503 : 200;
-        response.end(JSON.stringify({ available: true, sampledAt: new Date().toISOString(), mode: 'separate', groups: [{ id: 'media', label: 'Medienserver (Aufnahme + Live)', cpuPercent: 81, ramPercent: 12, ramBytes: 12582912, processes: 1, measuring: false }, { id: 'images', label: 'Bildverarbeitung', cpuPercent: imageActive ? null : 0, ramPercent: imageActive ? 2 : 0, ramBytes: imageActive ? 2097152 : 0, processes: imageActive ? 1 : 0, measuring: imageActive }], notes: ['Geteilte Aufgaben bleiben gemeinsam.'] }));
+        response.end(JSON.stringify({ available: true, sampledAt: new Date().toISOString(), mode: 'separate', history: resourceHistory, backgroundCollection: true, persistenceError: false, groups: [{ id: 'media', label: 'Medienserver (Aufnahme + Live)', cpuPercent: 81, ramPercent: 12, ramBytes: 12582912, processes: 1, measuring: false }, { id: 'images', label: 'Bildverarbeitung', cpuPercent: imageActive ? null : 0, ramPercent: imageActive ? 2 : 0, ramBytes: imageActive ? 2097152 : 0, processes: imageActive ? 1 : 0, measuring: imageActive }], notes: ['Geteilte Aufgaben bleiben gemeinsam.'] }));
         return;
       }
       if (url.pathname === '/api/operations') {
@@ -104,9 +107,11 @@ async function main() {
     await page.locator('summary').click();
     await page.waitForTimeout(100);
     const closedRequests = resourceRequests;
+    const closedSamples = resourceHistory.length;
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await page.waitForTimeout(5200);
     assert.equal(resourceRequests, closedRequests);
+    assert.ok(resourceHistory.length > closedSamples);
     resourceFailed = false;
     await page.getByRole('button', { name: 'Einstellungen öffnen', exact: true }).click();
     const settingsHeading = page.getByRole('heading', { name: 'Einstellungen', level: 1, exact: true });
@@ -183,11 +188,13 @@ async function main() {
     assert.ok(resourceRequests > requestsBeforeRefresh);
     assert.ok(await page.locator('path[data-series="cpu"]').count() > 0);
     assert.ok(await page.locator('path[data-series="ram"]').count() > 0);
-    const historyBeforeReload = await page.evaluate(() => JSON.parse(sessionStorage.getItem('onvifscanner.resource-history.v1')));
+    const historyBeforeReload = resourceHistory.slice();
     assert.ok(historyBeforeReload.length >= 2);
+    assert.ok(await page.locator('path[data-series="cpu"]').evaluateAll(paths => paths.some(element => element.getAttribute('d').includes(' L'))));
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('onvifscanner.resource-history.v1')), null);
     await page.reload();
     await page.getByText('Medienserver (Aufnahme + Live)', { exact: true }).waitFor();
-    const historyAfterReload = await page.evaluate(() => JSON.parse(sessionStorage.getItem('onvifscanner.resource-history.v1')));
+    const historyAfterReload = await page.evaluate(async () => (await (await fetch('/api/system/resources')).json()).history);
     assert.ok(historyAfterReload.some(point => point.timestamp === historyBeforeReload[0].timestamp));
     await page.setViewportSize({ width: 1440, height: 600 });
     const menuLayout = await menu.evaluate(element => {
@@ -204,6 +211,6 @@ async function main() {
     if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.UI_SCREENSHOT_DIR, 'settings-desktop.png'), fullPage: true });
     assert.deepEqual(errors, []);
     console.log('Settings and operations browser tests passed: mobile/desktop menus, deep links, reload/back, save in place, page scrolling, actual REC, diagnostics and inactive polling cleanup.');
-  } finally { await browser?.close(); if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } }
+  } finally { clearInterval(historyTimer); await browser?.close(); if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

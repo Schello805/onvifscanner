@@ -1,6 +1,6 @@
 {
   "name": "onvifscanner",
-  "version": "0.28.2",
+  "version": "0.29.0",
   "private": true,
   "description": "Local-first camera discovery, monitoring and NVR for ONVIF/RTSP cameras.",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -43,7 +43,7 @@
     "test:preflight": "node scripts/test-preflight-build.js",
     "start:capture": "NODE_ENV=production node scripts/capture-service.js",
     "test:update-workflow": "node scripts/test-update-workflow.js",
-    "test:resources": "node scripts/test-resource-usage.js && node scripts/test-resource-history.js",
+    "test:resources": "node scripts/test-resource-usage.js && node scripts/test-resource-history.js && node scripts/test-resource-monitor.js",
     "check:capture": "node scripts/check-capture.js"
   },
   "dependencies": {

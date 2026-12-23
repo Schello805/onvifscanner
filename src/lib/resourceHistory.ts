@@ -1,33 +1,13 @@
 import type { ResourceSnapshot } from "./resourceUsage";
 
-export const RESOURCE_HISTORY_MS = 30 * 60 * 1000;
-export const RESOURCE_INTERVAL_MS = 5000;
-export const RESOURCE_HISTORY_LIMIT = RESOURCE_HISTORY_MS / RESOURCE_INTERVAL_MS + 1;
+const history = require("../../scripts/resource-history");
+export const RESOURCE_HISTORY_MS: number = history.RESOURCE_HISTORY_MS;
+export const RESOURCE_INTERVAL_MS: number = history.RESOURCE_INTERVAL_MS;
+export const RESOURCE_HISTORY_LIMIT: number = history.RESOURCE_HISTORY_LIMIT;
 export type ResourcePoint = { timestamp: number; cpu: number | null; ram: number | null };
 
-export function normalizeResourceHistory(value: unknown, now = Date.now()): ResourcePoint[] {
-  if (!Array.isArray(value)) return [];
-  const buckets = new Map<number, ResourcePoint>();
-  const validMetric = (metric: unknown) => metric === null || typeof metric === "number" && Number.isFinite(metric) && metric >= 0;
-  for (const point of value.slice(-RESOURCE_HISTORY_LIMIT * 2)) {
-    if (!point || typeof point.timestamp !== "number" || !Number.isFinite(point.timestamp) || point.timestamp < now - RESOURCE_HISTORY_MS || point.timestamp > now || !validMetric(point.cpu) || !validMetric(point.ram)) continue;
-    const bucket = Math.floor(point.timestamp / RESOURCE_INTERVAL_MS);
-    if ((buckets.get(bucket)?.timestamp ?? -Infinity) <= point.timestamp) buckets.set(bucket, { timestamp: point.timestamp, cpu: point.cpu, ram: point.ram });
-  }
-  return [...buckets.values()].sort((left, right) => left.timestamp - right.timestamp).slice(-RESOURCE_HISTORY_LIMIT);
-}
-
-export function appendResourceSample(history: ResourcePoint[], snapshot: ResourceSnapshot, now = Date.now()): ResourcePoint[] {
-  if (!snapshot.available || !snapshot.groups.length) return normalizeResourceHistory(history, now);
-  const measuredCpu = snapshot.groups.filter(group => group.processes !== 0 && typeof group.cpuPercent === "number" && Number.isFinite(group.cpuPercent));
-  const ramComplete = snapshot.groups.every(group => Number.isFinite(group.ramPercent));
-  const point = {
-    timestamp: Date.parse(snapshot.sampledAt),
-    cpu: measuredCpu.length ? measuredCpu.reduce((sum, group) => sum + (group.cpuPercent || 0), 0) : null,
-    ram: ramComplete ? snapshot.groups.reduce((sum, group) => sum + group.ramPercent, 0) : null,
-  };
-  return normalizeResourceHistory([...history, point], now);
-}
+export const normalizeResourceHistory: (value: unknown, now?: number) => ResourcePoint[] = history.normalizeResourceHistory;
+export const appendResourceSample: (points: ResourcePoint[], snapshot: ResourceSnapshot, now?: number) => ResourcePoint[] = history.appendResourceSample;
 
 export function resourceLineSegments(history: ResourcePoint[], metric: "cpu" | "ram", start: number, end: number, maximum: number): string[] {
   const segments: string[] = [];

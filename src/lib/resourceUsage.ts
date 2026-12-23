@@ -1,2 +1,2 @@
 export type ResourceGroup = { id: string; label: string; cpuPercent: number | null; ramBytes: number; ramPercent: number; processes: number; measuring: boolean };
-export type ResourceSnapshot = { available: boolean; sampledAt: string; mode: "separate" | "combined" | "unknown"; groups: ResourceGroup[]; notes: string[] };
+export type ResourceSnapshot = { available: boolean; sampledAt: string; mode: "separate" | "combined" | "unknown"; groups: ResourceGroup[]; notes: string[]; history?: Array<{ timestamp: number; cpu: number | null; ram: number | null }>; backgroundCollection?: boolean; persistenceError?: boolean; samplingError?: boolean };

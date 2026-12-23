@@ -45,6 +45,7 @@ app.prepare().then(async () => {
   let monitorController = null;
   let shuttingDown = false;
   const loadTimer = externalCapture ? setInterval(() => void require("./scripts/load-governor").sampleLoad().catch(() => undefined), 5000) : null;
+  const resourceMonitor = require("./scripts/resource-monitor").startResourceMonitor();
   const server = createServer(async (req, res) => {
     try {
       res.setHeader("X-Content-Type-Options", "nosniff");
@@ -141,7 +142,7 @@ app.prepare().then(async () => {
     shuttingDown = true;
     console.log(`Shutting down (${signal})...`);
     if (loadTimer) clearInterval(loadTimer);
-    Promise.all([mediaRuntime.stop(), monitorController?.stopMonitor?.()]).finally(() => {
+    Promise.all([mediaRuntime.stop(), monitorController?.stopMonitor?.(), resourceMonitor.stop()]).finally(() => {
       releaseCaptureOwner?.();
       server.close(() => process.exit(0));
     });
