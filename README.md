@@ -4,7 +4,11 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.28.1: Stabile Ressourcenanzeige
+## Neu in 0.28.2: Kompakter Einstellungskopf
+
+- Einzeiliger, flacher Titelbereich statt großem Banner: ohne Untertitel und NVR-Badge, mit kleineren Abständen auf Desktop und Smartphone.
+
+## Seit 0.28.1: Stabile Ressourcenanzeige
 
 - Bildverarbeitung und weitere Hilfsprozess-Kategorien bleiben auch zwischen kurzen Aufträgen sichtbar, in fester Reihenfolge. Ohne erfassten Prozess zeigt die Stichprobe 0 statt veralteter Lastwerte. Ein Hinweis stellt klar, dass dies keinen Stopp der Bildanalyse bedeutet; Analyse im gemeinsamen Node-Prozess bleibt dessen Kategorie zugeordnet.
 

@@ -109,6 +109,9 @@ async function main() {
     assert.equal(resourceRequests, closedRequests);
     resourceFailed = false;
     await page.getByRole('button', { name: 'Einstellungen öffnen', exact: true }).click();
+    const settingsHeading = page.getByRole('heading', { name: 'Einstellungen', level: 1, exact: true });
+    await settingsHeading.waitFor();
+    assert.ok(await settingsHeading.evaluate(element => element.closest('header').getBoundingClientRect().height <= 56));
     await page.getByLabel('Einstellungsbereich', { exact: true }).selectOption('cameras');
     await page.getByLabel('Diagnose nach Kamera filtern').waitFor();
     await page.getByLabel('Einstellungsbereich', { exact: true }).selectOption('incidents');
@@ -162,6 +165,7 @@ async function main() {
       await page.screenshot({ path: path.join(process.env.UI_SCREENSHOT_DIR, 'settings-mobile.png'), fullPage: true });
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
+    assert.ok(await settingsHeading.evaluate(element => element.closest('header').getBoundingClientRect().height <= 56));
     const menu = page.getByRole('navigation', { name: 'Einstellungsmenü', exact: true });
     assert.equal(await menu.getByRole('link').count(), 9);
     assert.equal(await menu.getByRole('link', { name: /Betriebsstatus/ }).count(), 0);

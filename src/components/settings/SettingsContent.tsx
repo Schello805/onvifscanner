@@ -579,28 +579,16 @@ export function SettingsContent() {
   const operationView = (["cameras", "incidents", "decisions", "resources"] as const).find(view => view === activeTab);
 
   return (
-    <div className="mx-auto w-full max-w-[1440px] space-y-5 pb-6 sm:space-y-7" data-pull-to-refresh-ignore="true">
-        <header className="flex items-center justify-between rounded-2xl border border-slate-800 bg-gradient-to-r from-indigo-950/50 via-slate-900/70 to-slate-900/40 px-4 py-5 sm:px-6 sm:py-7">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-indigo-500/15 text-indigo-400 rounded-2xl border border-indigo-500/20 shadow-inner">
-              <Settings2 className="w-5 h-5" />
+    <div className="mx-auto w-full max-w-[1440px] space-y-3 pb-6 sm:space-y-4" data-pull-to-refresh-ignore="true">
+        <header className="flex items-center rounded-xl border border-slate-800 bg-slate-900/50 px-3 py-2 sm:px-4">
+          <div className="flex items-center gap-2.5">
+            <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/15 p-1.5 text-indigo-400">
+              <Settings2 className="h-4 w-4" />
             </div>
-            <div>
-              <h1 className="text-xl font-bold text-slate-100 tracking-tight flex items-center gap-2 sm:text-2xl">
+              <h1 className="text-base font-semibold leading-6 tracking-tight text-slate-100">
                 {t("Einstellungen", "Settings")}
-                <span className="text-[10px] uppercase font-semibold text-indigo-400 px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20">
-                  NVR
-                </span>
               </h1>
-              <p className="mt-1 text-xs leading-relaxed text-slate-400 sm:text-sm">
-                {t(
-                  "Dein NVR. Alle Einstellungen und Diagnosen an einem Ort.",
-                  "Your NVR. All settings and diagnostics in one place."
-                )}
-              </p>
-            </div>
           </div>
-
         </header>
       <div className="grid items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)] lg:gap-7">
         <SettingsNavigation active={activeTab} onSelect={selectSection} />
