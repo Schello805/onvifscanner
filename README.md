@@ -4,7 +4,13 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.30.1: Speicherhinweise direkt öffnen
+## Neu in 0.31.0: Bewegungsmarkierungen in der Wiedergabe
+
+- Zum gespeicherten Ereigniszeitpunkt erscheint für drei Videosekunden der bestätigte Bewegungsbereich samt Uhrzeit. Die Markierung richtet sich nach der tatsächlichen Videoposition, auch beim Springen, 2×, Vollbild und Transcode-Offsets; schwarze Ränder werden berücksichtigt. Unter **Mehr → Bewegungsmarkierungen** abschaltbar. Kein erneutes Encodieren der Aufnahme und keine laufende Objektverfolgung.
+- Neue Server-Bildanalyse-Ereignisse speichern Quellmaße und normalisierte Positionen im bestehenden Ereignis-JSON. Ältere oder reine ONVIF-Ereignisse ohne eindeutige Positionsdaten zeigen nur Zeitpunkt und „keine Positionsdaten gespeichert“. Keine nachträglich geschätzten Rechtecke. Die Analyse und das Aufnahmeprofil müssen dasselbe Sichtfeld zeigen.
+- Im getrennten Aufnahmebetrieb muss für neue Positionsdaten auch der Capture-Dienst den neuen Code laden: nach geplantem Update `sudo systemctl restart onvifscanner-capture` ausführen. Dabei kann wie bei jedem Capture-Neustart eine kurze Aufnahmelücke entstehen.
+
+## Seit 0.30.1: Speicherhinweise direkt öffnen
 
 - Die Hinweise-Kachel ist jetzt ein erkennbarer Button mit „Hinweise ansehen“. Ein Klick öffnet konkrete Ursachen je Speicherziel, inklusive freiem Platz und eingestelltem Puffer. „Zum Speicherziel“ springt zur betreffenden Karte und öffnet deren Details. Anzahl und Ursachen verwenden dieselbe Logik.
 

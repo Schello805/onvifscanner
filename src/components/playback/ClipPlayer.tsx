@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BufferedRecordingVideo } from "./BufferedRecordingVideo";
+import { MotionEventOverlay } from "./MotionEventOverlay";
 import { PlaybackScrubber } from "./PlaybackScrubber";
 import { useScrubThumbnail } from "./useScrubThumbnail";
 import {
@@ -28,7 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { formatSeconds, formatGermanDateLong } from "@/components/playback/playbackUtils";
-import type { CameraSimple, RecordingClip } from "@/components/playback/playbackTypes";
+import type { CameraSimple, RecordingClip, MotionEvent } from "@/components/playback/playbackTypes";
 import type { PlaybackState } from "./usePlaybackPage";
 import { recordingPlaybackMoment, recordingDayPosition } from "./playbackTiming";
 
@@ -59,6 +60,8 @@ function SecondaryCameraTile({
   onFocusSingle,
   onRemove,
   onMakePrimary,
+  motionEvents,
+  showMotionMarkers,
 }: {
   camera: CameraSimple;
   slotNumber: number;
@@ -71,6 +74,8 @@ function SecondaryCameraTile({
   onFocusSingle: () => void;
   onRemove: () => void;
   onMakePrimary: (clip: RecordingClip, offsetSec: number) => void;
+  motionEvents: MotionEvent[];
+  showMotionMarkers: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const segSec = (camera.recordSegmentMinutes || 15) * 60;
@@ -94,6 +99,7 @@ function SecondaryCameraTile({
       if (masterDaySec >= startSec && masterDaySec < startSec + dur) {
         return {
           clip,
+          duration: dur,
           offsetSec: Math.max(0, masterDaySec - startSec),
         };
       }
@@ -164,6 +170,7 @@ function SecondaryCameraTile({
       )}
 
       {/* Top-Left Camera Badge */}
+      {matched && <MotionEventOverlay videoRef={videoRef} clip={matched.clip} events={motionEvents} duration={matched.duration} enabled={showMotionMarkers} />}
       <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/70 px-2 py-1 text-xs font-semibold text-white backdrop-blur-sm border border-white/10">
         <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-sky-500/30 text-[10px] font-mono font-bold text-sky-300">
           {slotNumber}
@@ -201,6 +208,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
   const [hasVideoFrame, setHasVideoFrame] = useState(false);
   const [clipHover, setClipHover] = useState<{ sec: number; ratio: number } | null>(null);
   const [trimOpen, setTrimOpen] = useState(false);
+  const [showMotionMarkers, setShowMotionMarkers] = useState(true);
   const [trimRange, setTrimRange] = useState<{ start: number; end: number }>({ start: 0, end: 30 });
 
   const updateBufferedRanges = (video: HTMLVideoElement) => {
@@ -527,6 +535,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                 />
 
                 {/* Top-Left Camera & Status Badge */}
+                <MotionEventOverlay videoRef={videoRef} clip={activeClip} events={pb.motionEvents} duration={effectiveDuration} playbackOffset={playbackOffset || 0} enabled={showMotionMarkers} ready={hasVideoFrame && !playerPreparing && !playerError} />
                 <div className="pointer-events-none absolute top-2.5 left-2.5 z-[15] flex items-center gap-2 rounded-lg bg-black/65 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm border border-white/10">
                   {isMultiView ? (
                     <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[10px] font-mono font-bold text-slate-950">
@@ -712,6 +721,8 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                 isPlaying={isPlaying}
                 playbackRate={effectivePlaybackRate}
                 isScrubbing={pb.isScrubbing}
+                motionEvents={pb.motionEvents}
+                showMotionMarkers={showMotionMarkers}
                 onFocusSingle={() => selectSingleCamera(cam.id)}
                 onRemove={() => toggleCameraSelection(cam.id)}
                 onMakePrimary={(clip, offsetSec) => {
@@ -1101,6 +1112,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                 <details className="rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-300">
                   <summary className="flex min-h-11 cursor-pointer items-center">Mehr</summary>
                   <div className="flex flex-wrap gap-2">
+                <button type="button" aria-pressed={showMotionMarkers} onClick={() => setShowMotionMarkers(value => !value)} className="min-h-11 rounded-lg border border-amber-500/30 px-3 text-xs text-amber-200" title="Gespeicherte Bewegungsbereiche drei Sekunden ab Ereigniszeit anzeigen; keine laufende Objektverfolgung">Bewegungsmarkierungen {showMotionMarkers ? 'an' : 'aus'}</button>
                 <button
                   type="button"
                   onClick={() => {

@@ -113,6 +113,16 @@ Die manuelle Cleanup-API akzeptiert keine rohe Löschliste mehr. `POST {action:"
 
 ## Reproduzierbare Stabilitätstests
 
+### Bewegungsmarkierungen ab 0.31.0
+
+Die Wiedergabe lädt die Ereignisse des aktiven Kamera-/Clipzeitraums über `/api/nvr/event-markers` zusätzlich direkt aus dem indizierten Alarmprotokoll, ohne Archivlaufwerk-Inventur. So hängt die Einblendung nicht am Limit der Tagesübersicht. Maximal 5000 Ereignisse pro begrenzter Anfrage (höchstens 24 Stunden), Abbruch beim Clipwechsel, Aktualisierung alle 30 Sekunden nur bei aktivierter Markierung und sichtbarer Seite. Alte Tagesereignisse bleiben Fallback bei API-Fehlern. Auf dem separaten Capture-Dienst neue Geometrie erst nach geplantem Capture-Neustart verfügbar.
+
+Bestätigte Server-Bildanalyse-Ereignisse ergänzen ihre `objectDetections`-JSON-Einträge um `sourceWidth`, `sourceHeight` und `normalizedBbox`; vorhandene Pixel-`bbox` bleibt für Kompatibilität erhalten. Kein Datenbankschemawechsel. Alte Pixelboxen ohne Quellmaße werden nicht auf die Videoauflösung umgedeutet. Reine native ONVIF-Ereignisse und diffuse Ereignisse ohne begrenzten Bewegungsbereich können zeitlich angezeigt werden, aber kein erfundenes Rechteck erhalten. Die Ereigniszeit ist die gespeicherte Server-/Kamera-Ereigniszeit, keine Garantie für latenzfreie, framegenaue Kamerazeitsynchronisation.
+
+Die Wiedergabe zeigt eine statische Ereignisposition drei Sekunden lang ab dieser Ereigniszeit, keine Objektverfolgung oder Markierung über die gesamte Clipdauer. Zuordnung nach Kamera, Clip und absolutem Zeitstempel; Offset und Dauer werden in Videosekunden ausgewertet, nicht nach Echtzeit-Timern. Die Zeichenfläche berücksichtigt `object-contain` und Letterboxing anhand der tatsächlichen Videomaße. Das Overlay ist nicht anklickbar, verändert weder Quelle noch Playback-Rate/Seek und wird nicht in Downloads eingebrannt. Multi-Ansichten verwenden nur die jeweils geladenen Ereignisse. Unterschiedliche Ausschnitte zwischen Snapshot- und Aufnahmeprofil können geometrisch nicht automatisch ausgeglichen werden.
+
+Tests: `npm run test:motion-policy` enthält Geometrie, ungültige Daten, Altbestand, Mitternacht und Ereignisfenster. `npm run test:motion-overlay:browser` prüft mit synthetischem H264-Video Seek, 2×, Resize, Letterboxing, Quell-Offset, Kamerwechsel und Umschaltung ohne Video-Neuladung.
+
 - `npm test`: Fachlogik, 10000 Stream-Zustandswechsel, Rücknahme alter Ereignisse, exklusiver Capture-Besitz und Update-Fehlerszenarien.
 - `npm run test:update-workflow`: echte lokale Git-Fixtures mit nachgebildeten Dienst-/Build-Befehlen; prüft den Shell-Ablauf inklusive Rückfall nach einer fehlgeschlagenen Bereitschaftsprüfung, ohne echte Systemdienste zu verändern.
 - `npm run test:wall-streams:browser`: konkurrierende Starts, Stoppen während des Starts, fehlgeschlagener Qualitätswechsel und Smartphone-Limit.

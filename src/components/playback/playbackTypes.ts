@@ -108,7 +108,7 @@ export type MotionEvent = {
   totalMinutes: number;
   message: string;
   objectClasses?: string[];
-  objectDetections?: Array<{ className?: string; group?: string; score?: number }>;
+  objectDetections?: Array<{ className?: string; group?: string; score?: number | null; bbox?: number[]; normalizedBbox?: number[]; sourceWidth?: number; sourceHeight?: number; coordinateSpace?: string }>;
   licensePlates?: Array<{ plate: string; knownName?: string | null; category?: string; confidence?: number }>;
   imageUrl?: string | null;
   motionRecordingId?: string | null;

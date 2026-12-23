@@ -8,6 +8,7 @@ const { mediaSourceConfig } = require('./legacy-rtsp-source');
 const { runStorageIO } = require('./storage-io');
 const { sampleLoad, getLoadState } = require('./load-governor');
 const { recordMotionDecision } = require('./operational-state');
+const { motionDetectionGeometry } = require('./event-geometry');
 const { createRecordingWatchdog } = require('./recording-watchdog');
 const recordingWatchdog = createRecordingWatchdog();
 const storageObserver = require('./storage-observer').createStorageObserver();
@@ -765,6 +766,7 @@ async function detectCameraMotion(cam) {
     });
 
     const motionBbox = extractMotionBoundingBox(changedPixelMap, info.width, info.height);
+    const motionGeometry = motionBbox ? motionDetectionGeometry(motionBbox, info.width, info.height) : null;
     let finalNotificationImage = eventImage;
     if (eventImage && (motionBbox || ignoreRegions.length)) {
       try {
@@ -794,7 +796,7 @@ async function detectCameraMotion(cam) {
         timestamp: checkedAt,
         imageUrl: snapshotUrl,
         objectClasses: null,
-        objectDetections: motionBbox ? JSON.stringify([{ className: 'Bewegung', bbox: motionBbox }]) : null,
+        objectDetections: motionGeometry ? JSON.stringify([motionGeometry]) : null,
         licensePlates: null,
       },
     });

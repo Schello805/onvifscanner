@@ -41,6 +41,7 @@ jobs:
           npm run test:recording:api
           npm run test:playback
           npm run test:playback:browser
+          npm run test:motion-overlay:browser
           npm run test:version:browser
           npm run test:operations:browser
           npm run test:storage:browser
