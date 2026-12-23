@@ -39,7 +39,7 @@ function createStorageIO({ workerPath: taskWorkerPath = workerPath, timeoutMs = 
         if (error) {
           if (filename && error.code !== 'ENOENT' && error.code !== 'STORAGE_BUSY') {
             if (failures.size >= 256) failures.delete(failures.keys().next().value);
-            failures.set(filename, { until: Date.now() + cooldownMs, error, operation, global: operation === 'probe' || operation === 'stat' || error.code === 'STORAGE_UNMOUNTED' });
+            failures.set(filename, { until: Date.now() + cooldownMs, error, operation, global: (operation === 'probe' && !['EACCES', 'EROFS'].includes(error.code)) || operation === 'stat' || error.code === 'STORAGE_UNMOUNTED' });
           }
           reject(error);
         } else {
@@ -48,14 +48,14 @@ function createStorageIO({ workerPath: taskWorkerPath = workerPath, timeoutMs = 
             if (mounts.size >= 256) mounts.delete(mounts.keys().next().value);
             mounts.set(filename, value.mount);
           }
-          if (operation === 'unlink' || operation === 'unlinkMany' || operation === 'rename' || operation === 'retention') {
+          if (operation === 'unlink' || operation === 'unlinkMany' || operation === 'rename' || operation === 'retention' || operation === 'retentionDelete') {
             for (const cachedKey of probes.keys()) {
-              if (cachedKey.startsWith('["inventory",')) probes.delete(cachedKey);
+              if (cachedKey.startsWith('["inventory",') || cachedKey.startsWith('["stats",')) probes.delete(cachedKey);
             }
           }
-          if (operation === 'probe' || operation === 'stat' || operation === 'inventory') {
+          if (operation === 'probe' || operation === 'stat' || operation === 'inventory' || operation === 'stats') {
             if (probes.size >= 256) probes.delete(probes.keys().next().value);
-            const ttl = operation === 'probe' ? 3000 : operation === 'inventory' ? 1500 : 500;
+            const ttl = operation === 'stats' ? 60000 : operation === 'probe' ? 3000 : operation === 'inventory' ? 1500 : 500;
             probes.set(key, { until: Date.now() + ttl, value });
           }
           resolve(value);

@@ -46,7 +46,7 @@ function probe(target, write = false, expectedMount) {
   }
   const stat = fs.statfsSync(target);
   const bsize = Number(stat.bsize) || 4096;
-  return { mount, totalBytes: Number(stat.blocks) * bsize, freeBytes: Number(stat.bavail) * bsize };
+  return { mount, volumeId: String(fs.statSync(target).dev), totalBytes: Number(stat.blocks) * bsize, freeBytes: Number(stat.bavail) * bsize };
 }
 
 function inventory(target, options = {}) {
@@ -108,6 +108,20 @@ function unlinkFile(filename) {
   }
 }
 
+function retentionPlan(files, args, freeBytes, now = Date.now()) {
+  const selected = [];
+  let free = freeBytes;
+  for (const file of [...files].sort((first, second) => first.mtimeMs - second.mtimeMs)) {
+    if (now - file.mtimeMs < 5 * 60000) continue;
+    const expired = args.maxDays > 0 && now - file.mtimeMs > args.maxDays * 86400000;
+    const emergency = args.minFreeSpaceGb > 0 && free < args.minFreeSpaceGb * 1024 ** 3 && now - file.mtimeMs > 48 * 3600000;
+    if (!expired && !emergency) continue;
+    selected.push({ ...file, reason: expired ? 'age' : 'reserve' });
+    free += file.size;
+  }
+  return selected;
+}
+
 function execute(operation, args) {
   const target = args.path ? path.resolve(args.path) : '';
   if (operation === 'mkdir') {
@@ -158,7 +172,7 @@ function execute(operation, args) {
     fs.mkdirSync(target, { recursive: true });
   }
   const disk = probe(target, operation === 'test' || operation === 'probe' || operation === 'stats' || operation === 'retention', args.expectedMount);
-  if (operation === 'probe' || operation === 'test') return { ...disk, created };
+  if (operation === 'probe' || operation === 'probeRead' || operation === 'test') return { ...disk, created };
   if (operation === 'inventory') return { ...disk, files: inventory(target, args) };
   if (operation === 'recordingHealth') {
     const cameras = [];
@@ -191,19 +205,42 @@ function execute(operation, args) {
     const newest = files.reduce((time, file) => Math.max(time, file.mtimeMs), 0);
     const span = files.length ? Math.max(0.25, (newest - oldest) / 86400000) : 0;
     const daily = span ? Math.round(size / span) : 0;
-    return { ...disk, recordingsCount: files.length, recordingsSizeBytes: size, estimatedDailyBytes: daily, estimatedDaysRemaining: daily && disk.freeBytes ? Math.max(1, Math.floor(disk.freeBytes / daily)) : null };
+    const cameras = new Map();
+    for (const file of files) {
+      const camera = cameras.get(file.cameraId) || { cameraId: file.cameraId, bytes: 0, files: 0, last24hBytes: 0 };
+      camera.bytes += file.size; camera.files++;
+      if (Date.now() - file.mtimeMs <= 86400000) camera.last24hBytes += file.size;
+      cameras.set(file.cameraId, camera);
+    }
+    return { ...disk, cameraUsage: [...cameras.values()].sort((first, second) => second.last24hBytes - first.last24hBytes), recordingsCount: files.length, recordingsSizeBytes: size, estimatedDailyBytes: daily, estimatedDaysRemaining: daily && disk.freeBytes ? Math.max(1, Math.floor(disk.freeBytes / daily)) : null };
   }
-  if (operation === 'retention') {
-    const files = inventory(target, { recursive: true }).sort((first, second) => first.mtimeMs - second.mtimeMs);
+  if (operation === 'retentionPreview') {
+    const selected = retentionPlan(inventory(target, { recursive: true }), args, disk.freeBytes);
+    if (selected.length > 5000) throw new Error('Mehr als 5000 betroffene Clips. Aufbewahrungsregeln enger wählen und erneut prüfen.');
+    return { device: fs.statSync(target).dev, candidates: selected.map(file => ({ ...file, ino: fs.lstatSync(file.fullPath).ino })), freedBytes: selected.reduce((sum, file) => sum + file.size, 0) };
+  }
+  if (operation === 'retentionDelete') {
+    if (fs.statSync(target).dev !== args.device) throw new Error('Laufwerk seit der Vorschau geändert. Erneut prüfen.');
+    if (!Array.isArray(args.candidates) || args.candidates.length > 5000) throw new Error('Ungültige Bereinigungsvorschau.');
+    const root = fs.realpathSync(target);
     const deletedPaths = [];
     let freedBytes = 0;
-    let free = disk.freeBytes;
-    const now = Date.now();
+    for (const file of args.candidates) {
+      try {
+        const canonical = fs.realpathSync(file.fullPath);
+        const stat = fs.lstatSync(file.fullPath);
+        if (!inside(root, canonical) || !stat.isFile() || stat.ino !== file.ino || stat.size !== file.size || stat.mtimeMs !== file.mtimeMs || Date.now() - stat.mtimeMs < 5 * 60000) continue;
+        unlinkFile(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size;
+      } catch {}
+    }
+    return { deletedPaths, deletedFiles: deletedPaths.length, freedBytes, skippedFiles: args.candidates.length - deletedPaths.length };
+  }
+  if (operation === 'retention') {
+    const files = retentionPlan(inventory(target, { recursive: true }), args, disk.freeBytes);
+    const deletedPaths = [];
+    let freedBytes = 0;
     for (const file of files) {
-      const expired = args.maxDays > 0 && now - file.mtimeMs > args.maxDays * 86400000;
-      const emergency = args.minFreeSpaceGb > 0 && free < args.minFreeSpaceGb * 1024 ** 3 && now - file.mtimeMs > 48 * 3600000;
-      if (!expired && !emergency) continue;
-      try { unlinkFile(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size; free += file.size; } catch {}
+      try { unlinkFile(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size; } catch {}
     }
     const clean = (directory, depth = 0) => {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -239,4 +276,4 @@ if (require.main === module) {
   process.on('disconnect', () => process.exit());
 }
 
-module.exports = { execute, volumeFor, verifyMount };
+module.exports = { execute, volumeFor, verifyMount, retentionPlan };

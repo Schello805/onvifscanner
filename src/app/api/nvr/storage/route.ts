@@ -7,6 +7,8 @@ import {
 } from "@/lib/nvr/storage";
 import { effectiveRecordingMode } from "@/lib/recordingPolicy";
 import path from "path";
+import { readOperationalState } from "@/lib/operations";
+const { readStorageTelemetry, readStorageAlerts, saveStorageAlert } = require("../../../../../scripts/storage-observer");
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,6 +16,11 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     await ensureDefaultStorageTarget();
+    const [operations, telemetry, alerts, settings] = await Promise.all([readOperationalState(), readStorageTelemetry(), readStorageAlerts(), prisma.settings.findUnique({ where: { id: "default" }, select: { ntfyTopic: true, autoCleanup: true } })]);
+    const writing = (id: string) => {
+      const camera = operations.cameras[id];
+      return Boolean(camera && Date.now() - Date.parse(camera.checkedAt) >= 0 && Date.now() - Date.parse(camera.checkedAt) < 60000 && camera.recording === "writing");
+    };
 
     const targets = await prisma.storageTarget.findMany({
       include: {
@@ -51,7 +58,8 @@ export async function GET(request: Request) {
           name: c.name,
           ip: c.ip,
           recordMode: c.recordMode,
-          isRecording: effectiveRecordingMode(c) !== "off",
+          isRecording: writing(c.id),
+          recordingEnabled: effectiveRecordingMode(c) !== "off",
         }));
         const unassignedDefaultCameras = t.isDefault
           ? defaultCameras.map((c) => ({
@@ -59,7 +67,8 @@ export async function GET(request: Request) {
               name: c.name,
               ip: c.ip,
               recordMode: c.recordMode,
-              isRecording: effectiveRecordingMode(c) !== "off",
+              isRecording: writing(c.id),
+              recordingEnabled: effectiveRecordingMode(c) !== "off",
             }))
           : [];
 
@@ -78,11 +87,13 @@ export async function GET(request: Request) {
           totalEffectiveCamerasCount: assignedCameras.length + unassignedDefaultCameras.length,
           createdAt: t.createdAt.toISOString(),
           stats,
+          telemetry: telemetry.targets?.[t.id] || null,
+          alertsEnabled: alerts[t.id] === true,
         };
       })
     );
 
-    return NextResponse.json({ targets: targetsWithStats });
+    return NextResponse.json({ targets: targetsWithStats, ntfyConfigured: Boolean(settings?.ntfyTopic), autoCleanupEnabled: settings?.autoCleanup !== false, checkedAt: new Date().toISOString() });
   } catch (error: any) {
     console.error("GET /api/nvr/storage error:", error);
     return NextResponse.json({ error: error?.message || "Fehler beim Laden der Speicherziele." }, { status: 500 });
@@ -167,6 +178,11 @@ export async function PATCH(req: Request) {
 
     const target = await prisma.storageTarget.findUnique({ where: { id } });
     if (!target) return NextResponse.json({ error: "Speicherziel nicht gefunden." }, { status: 404 });
+    if (body.alertsEnabled !== undefined) {
+      if (typeof body.alertsEnabled !== "boolean") return NextResponse.json({ error: "alertsEnabled muss ein Wahrheitswert sein." }, { status: 400 });
+      await saveStorageAlert(id, Boolean(body.alertsEnabled));
+      return NextResponse.json({ ok: true });
+    }
 
     const updateData: Record<string, any> = {};
 

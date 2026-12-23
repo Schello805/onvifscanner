@@ -4,7 +4,14 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.29.0: Ressourcenmessung ohne geöffneten Browser
+## Neu in 0.30.0: Speicher-Dashboard & sichere Bereinigung
+
+- Kompakte Übersicht: freier Platz ohne doppelte Zählung gleicher Dateisysteme, bereite Ziele, tatsächlich schreibende Kameras und Probleme. Aufklappbare Laufwerksdetails statt dauerhaft sichtbarer Technikblöcke; fehlgeschlagene Aktualisierungen leeren die Seite nicht.
+- Verbrauch je Kamera: Archivgröße und Dateien mit Änderung innerhalb der letzten 24 Stunden, inklusive Link zur Kamera-/Aufnahmekonfiguration. Die Archivzählung wird bis zu einer Minute zwischengespeichert, Kapazitätswerte separat aktualisiert.
+- Manuelle Bereinigung benötigt zuerst eine fünf Minuten gültige Vorschau und explizite Bestätigung. Sie löscht nur ausgewählte, unveränderte Dateien; junge, ersetzte oder inzwischen geänderte Dateien werden geschützt. Maximal 5000 Dateien pro Vorschau, Dateiliste zeigt die ersten 20 pro Ziel. Automatische Aufbewahrung bleibt davon unabhängig und beachtet jetzt ausdrücklich „Automatische Bereinigung deaktiviert“.
+- Ein Capture-Hintergrunddienst prüft Speicherziele einmal pro Minute und hält lokal einen 24-Stunden-Belegungsverlauf. Pro Ziel optional ntfy bei wenig Platz (85% oder Puffer unterschritten), Ausfall, Schreibfehler und Wiederherstellung; zwei Bestätigungen und Versandbegrenzung verhindern Alarmfluten. Aktivierung unter **Details, Kameraverbrauch & Warnungen**; ntfy muss eingerichtet sein. Kein SMART-/Hardwaretest und keine automatische Laufwerksreparatur.
+
+## Seit 0.29.0: Ressourcenmessung ohne geöffneten Browser
 
 - Der laufende Webdienst sammelt CPU/RAM alle fünf Sekunden – unabhängig davon, ob die App im Browser geöffnet ist. Die API liest denselben Sammler, statt pro Browser eine zusätzliche Messung zu starten.
 - Die letzten 30 Minuten liegen lokal in `data/resource-history.json`: atomarer Checkpoint alle 30 Sekunden und beim sauberen Beenden. Nach einem Neustart wird der noch gültige Verlauf wiederhergestellt; bei einem Absturz können bis zu 30 Sekunden fehlen. Es werden nur aggregierte Prozentwerte gespeichert, keine Kamerabilder oder Zugangsdaten.

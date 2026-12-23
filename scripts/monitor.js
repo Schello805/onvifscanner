@@ -10,6 +10,7 @@ const { sampleLoad, getLoadState } = require('./load-governor');
 const { recordMotionDecision } = require('./operational-state');
 const { createRecordingWatchdog } = require('./recording-watchdog');
 const recordingWatchdog = createRecordingWatchdog();
+const storageObserver = require('./storage-observer').createStorageObserver();
 const lastAnalysisAt = new Map();
 let analysisCursor = 0;
 const { readLicensePlates } = require('./license-plate-reader');
@@ -1100,6 +1101,8 @@ async function runRetentionJob() {
   if (retentionRunning) return;
   retentionRunning = true;
   try {
+    const settings = await prisma.settings.findUnique({ where: { id: 'default' } });
+    if (settings?.autoCleanup === false) return;
     const targets = await prisma.storageTarget.findMany({ where: { enabled: true } });
     const results = [];
     for (const target of targets) {
@@ -1132,6 +1135,8 @@ function startMonitor() {
     } catch (error) { console.warn('[Recording health]', error.message); }
   };
   void sampleLoad();
+  void storageObserver.check(prisma);
+  monitorTimers.push(setInterval(() => void storageObserver.check(prisma), 60000));
   monitorTimers.push(setInterval(() => void sampleLoad().catch(() => undefined), 5000));
   monitorTimers.push(setInterval(() => void checkRecordingHealth(), 15000));
   monitorTimers.push(setTimeout(() => void checkRecordingHealth(), 10000));
@@ -1159,12 +1164,12 @@ function startMonitor() {
 }
 
 async function stopMonitor() {
-  onvifEvents.stop();
-  motionRecorder.stop();
-  await objectDetector.stop();
   for (const timer of monitorTimers) clearTimeout(timer);
   monitorTimers.length = 0;
   isMonitoring = false;
+  onvifEvents.stop();
+  motionRecorder.stop();
+  await Promise.all([objectDetector.stop(), storageObserver.stop()]);
   await prisma.$disconnect().catch(() => undefined);
 }
 

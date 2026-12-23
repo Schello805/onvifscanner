@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   HardDrive,
@@ -25,6 +25,8 @@ import {
 } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
 import { useBodyScrollLock } from "@/lib/useBodyScrollLock";
+import { StorageOverview, StorageTargetInsights, type StorageInsightTarget } from "@/components/storage/StorageInsights";
+import { CleanupPreviewModal, type CleanupPreview } from "@/components/storage/CleanupPreviewModal";
 
 type TargetCameraInfo = {
   id: string;
@@ -48,6 +50,8 @@ type StorageTargetItem = {
   defaultCameras?: TargetCameraInfo[];
   totalEffectiveCamerasCount?: number;
   createdAt: string;
+  alertsEnabled?: boolean;
+  telemetry?: StorageInsightTarget["telemetry"];
   stats: {
     path: string;
     exists: boolean;
@@ -62,6 +66,8 @@ type StorageTargetItem = {
     estimatedDailyBytes?: number;
     estimatedDaysRemaining?: number | null;
     error?: string;
+    volumeId?: string;
+    cameraUsage?: Array<{ cameraId: string; bytes: number; files: number; last24hBytes: number }>;
   };
 };
 
@@ -96,6 +102,14 @@ export default function StorageManagementPage() {
   const [discoveredVolumes, setDiscoveredVolumes] = useState<DiscoveredVolume[]>([]);
   const [retentionStatus, setRetentionStatus] = useState<RetentionStatus | null>(null);
   const [cleaningUpAll, setCleaningUpAll] = useState(false);
+  const [cleanupPreview, setCleanupPreview] = useState<CleanupPreview | null>(null);
+  const [cleanupExecuting, setCleanupExecuting] = useState(false);
+  const [ntfyConfigured, setNtfyConfigured] = useState(false);
+  const [autoCleanupEnabled, setAutoCleanupEnabled] = useState<boolean | null>(null);
+  const [savingAlerts, setSavingAlerts] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState(false);
+  const targetRequest = useRef<AbortController | null>(null);
+  const cameraNames = useMemo(() => Object.fromEntries(targets.flatMap(target => [...(target.assignedCameras || []), ...(target.defaultCameras || [])]).map(camera => [camera.id, camera.name])), [targets]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [fixingPath, setFixingPath] = useState<string | null>(null);
@@ -152,23 +166,33 @@ export default function StorageManagementPage() {
   // Edit Modal State
   const [editingTarget, setEditingTarget] = useState<StorageTargetItem | null>(null);
   const [cameraListModalTarget, setCameraListModalTarget] = useState<StorageTargetItem | null>(null);
-  useBodyScrollLock(Boolean(isModalOpen || editingTarget || cameraListModalTarget));
+  useBodyScrollLock(Boolean(isModalOpen || editingTarget || cameraListModalTarget || cleanupPreview));
 
   const fetchTargets = useCallback(async () => {
+    if (targetRequest.current) return;
+    const controller = new AbortController();
+    targetRequest.current = controller;
+    const deadline = window.setTimeout(() => controller.abort(), 15000);
     try {
       setRefreshing(true);
-      const res = await fetch("/api/nvr/storage", { cache: "no-store" });
+      const res = await fetch("/api/nvr/storage", { cache: "no-store", signal: controller.signal });
+      if (!res.ok) throw new Error('Storage unavailable');
       const data = await res.json();
       if (data.targets) {
         setTargets(data.targets);
+        setNtfyConfigured(Boolean(data.ntfyConfigured));
+        setAutoCleanupEnabled(Boolean(data.autoCleanupEnabled));
+        setRefreshError(false);
       }
     } catch {
-      toast.error("Fehler beim Laden der Speicherziele.");
+      setRefreshError(true);
     } finally {
+      window.clearTimeout(deadline);
+      targetRequest.current = null;
       setLoading(false);
       setRefreshing(false);
     }
-  }, [toast]);
+  }, []);
 
   const fetchDiscoveredVolumes = useCallback(async () => {
     try {
@@ -195,6 +219,26 @@ export default function StorageManagementPage() {
     fetchDiscoveredVolumes();
     fetchRetentionStatus();
   }, [fetchTargets, fetchDiscoveredVolumes, fetchRetentionStatus]);
+
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) void fetchTargets(); };
+    const timer = window.setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); targetRequest.current?.abort(); };
+  }, [fetchTargets]);
+
+  const toggleAlerts = async (target: StorageTargetItem, enabled: boolean) => {
+    setSavingAlerts(target.id);
+    setTargets(previous => previous.map(item => item.id === target.id ? { ...item, alertsEnabled: enabled } : item));
+    try {
+      const response = await fetch('/api/nvr/storage', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: target.id, alertsEnabled: enabled }) });
+      if (!response.ok) throw new Error('Speicherwarnungen konnten nicht gespeichert werden.');
+    } catch (error) {
+      setTargets(previous => previous.map(item => item.id === target.id ? { ...item, alertsEnabled: target.alertsEnabled } : item));
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+    finally { setSavingAlerts(null); }
+  };
 
   const handleTestPath = async (pathToCheck: string) => {
     if (!pathToCheck.trim()) return;
@@ -451,55 +495,58 @@ export default function StorageManagementPage() {
     }
   };
 
-  const handleTriggerCleanup = async (id: string) => {
+  const handleTriggerCleanup = async (id?: string) => {
+    if (cleaningUpAll || cleanupExecuting) return;
+    setCleaningUpAll(true);
     try {
-      toast.info("Bereinigung läuft im Hintergrund...");
-      const res = await fetch("/api/nvr/storage/cleanup", {
+      const res = await fetch("/api/nvr/storage/cleanup/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetId: id }),
+        body: JSON.stringify({ action: 'preview', targetId: id }),
+        signal: AbortSignal.timeout(60000),
       });
       const data = await res.json();
-      if (data.ok && data.status) {
-        setRetentionStatus(data.status);
-      }
-      if (data.ok && data.results && data.results[0]) {
-        const r = data.results[0];
-        toast.success(`Bereinigung abgeschlossen: ${r.deletedFiles} alte Segmente gelöscht (${formatBytes(r.freedBytes)} freigegeben).`);
-      } else {
-        toast.info("Bereinigung beendet. Keine überfälligen Dateien gefunden.");
-      }
-      fetchTargets();
-    } catch {
-      toast.error("Fehler bei der Bereinigung.");
-    }
+      if (!res.ok || !data.preview) throw new Error(data.error || 'Vorschau nicht verfügbar.');
+      setCleanupPreview(data.preview);
+    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    finally { setCleaningUpAll(false); }
   };
 
   const handleTriggerAllCleanup = async () => {
+    await handleTriggerCleanup();
+  };
+
+  const confirmCleanup = async () => {
+    if (!cleanupPreview || cleanupExecuting) return;
+    setCleanupExecuting(true);
     try {
-      setCleaningUpAll(true);
-      toast.info("Prüfe alle Speicherziele auf veraltete Clips...");
-      const res = await fetch("/api/nvr/storage/cleanup", {
+      const res = await fetch("/api/nvr/storage/cleanup/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ action: 'execute', token: cleanupPreview.token }),
+        signal: AbortSignal.timeout(60000),
       });
       const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Bereinigung fehlgeschlagen.');
+      if (data.warning) toast.warning(data.warning);
+      const failures = (data.results || []).filter((item: { error?: string }) => item.error);
+      if (failures.length) toast.error(failures.map((item: { name: string; error: string }) => `${item.name}: ${item.error}`).join(' · '));
       if (data.ok && data.status) {
         setRetentionStatus(data.status);
         const del = data.status.totalDeletedFiles || 0;
         const freed = data.status.totalFreedBytes || 0;
         if (del > 0) {
           toast.success(`Bereinigung abgeschlossen: ${del} alte Clips gelöscht (${formatBytes(freed)} freigegeben).`);
-        } else {
-          toast.info("Bereinigung abgeschlossen: Keine überfälligen Aufnahmen gefunden, Speicherplatz im grünen Bereich.");
+        } else if (!failures.length) {
+          toast.info("Keine Dateien gelöscht. Inzwischen geänderte oder entfernte Clips werden übersprungen.");
         }
       }
-      fetchTargets();
-    } catch {
-      toast.error("Fehler bei der Bereinigung.");
+      setCleanupPreview(null);
+      void fetchTargets();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
     } finally {
-      setCleaningUpAll(false);
+      setCleanupExecuting(false);
     }
   };
 
@@ -551,7 +598,7 @@ export default function StorageManagementPage() {
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => {
               fetchTargets();
@@ -578,7 +625,11 @@ export default function StorageManagementPage() {
       </div>
 
       {/* Automatische Bereinigungs-Strategie & Schutz-Wächter Banner */}
-      <div className="rounded-2xl border border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900/95 to-slate-950 p-4 sm:p-5 shadow-xl">
+      {refreshError && <p role="status" className="rounded-xl border border-amber-500/30 p-3 text-sm text-amber-200">Speicherstatus derzeit nicht aktuell. Vorherige Daten bleiben sichtbar; erneut prüfen.</p>}
+      {!loading && <StorageOverview targets={targets} />}
+      <details className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+        <summary className="min-h-11 cursor-pointer text-sm font-semibold text-slate-200">Aufbewahrung & automatische Bereinigung</summary>
+        <div className="pt-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
@@ -588,11 +639,11 @@ export default function StorageManagementPage() {
                 Automatische Bereinigungs-Strategie & Notfall-Schutz
               </h2>
               <span className="rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                Aktiv (Prüfung alle 15 Min.)
+                {autoCleanupEnabled === null ? 'Status unbekannt' : autoCleanupEnabled ? 'Aktiv (Prüfung alle 15 Min.)' : 'Automatische Bereinigung deaktiviert'}
               </span>
             </div>
             <p className="text-xs text-slate-300 max-w-2xl">
-              Der integrierte Hintergrund-Wächter schützt Ihre Festplatte vollautomatisch vor Überfüllung und hält Ihr System sauber:
+              {autoCleanupEnabled ? 'Die automatische Bereinigung verwendet die folgenden Regeln. Die manuelle Bereinigung zeigt immer zuerst eine Vorschau.' : 'Automatische Bereinigung ist deaktiviert. Manuelle Bereinigungen erfordern weiterhin eine Vorschau und Bestätigung.'}
             </p>
           </div>
 
@@ -604,7 +655,7 @@ export default function StorageManagementPage() {
             title="Löst sofort die Bereinigungsregeln für alle Speichermedien aus"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${cleaningUpAll ? "animate-spin" : ""}`} />
-            {cleaningUpAll ? "Bereinigung läuft..." : "Jetzt prüfen & bereinigen"}
+            {cleaningUpAll ? "Vorschau wird erstellt..." : "Bereinigungsvorschau für alle"}
           </button>
         </div>
 
@@ -661,7 +712,8 @@ export default function StorageManagementPage() {
             </span>
           </div>
         )}
-      </div>
+        </div>
+      </details>
 
       {/* Target Cards */}
       {loading ? (
@@ -709,9 +761,7 @@ export default function StorageManagementPage() {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs font-mono text-slate-400 truncate mt-0.5" title={target.path}>
-                        {target.path}
-                      </p>
+                      {!target.enabled && <span className="text-xs text-slate-500">Deaktiviert</span>}
                     </div>
 
                     <div className="shrink-0 flex items-center gap-1.5">
@@ -730,7 +780,7 @@ export default function StorageManagementPage() {
                   </div>
 
                   {/* Storage Progress Bar */}
-                  <div className="mt-4 mb-4">
+                  {stats.isOnline ? <div className="mt-4 mb-4">
                     <div className="flex items-center justify-between text-xs mb-1.5">
                       <span className="text-slate-400">
                         Belegt:{" "}
@@ -774,9 +824,12 @@ export default function StorageManagementPage() {
                         </span>
                       </div>
                     )}
-                  </div>
+                  </div> : <p className="my-4 rounded-lg border border-slate-800 p-3 text-xs text-slate-400">Kapazität und Archivstatistik derzeit nicht verfügbar. Keine gültige Platzprognose möglich.</p>}
 
                   {/* Settings & Retention Info */}
+                  <details className="mb-4 rounded-xl border border-slate-800 p-3">
+                    <summary className="min-h-11 cursor-pointer text-xs font-semibold text-slate-300">Details, Kameraverbrauch & Warnungen</summary>
+                    <p className="my-3 break-all font-mono text-xs text-slate-400">{target.path}</p>
                   <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3 grid grid-cols-2 gap-2 text-xs text-slate-300 mb-4">
                     <div>
                       <span className="text-slate-500 block text-[11px]">Aufbewahrungszeit:</span>
@@ -821,9 +874,11 @@ export default function StorageManagementPage() {
                       </span>
                     </div>
                   </div>
+                    <StorageTargetInsights target={target} names={cameraNames} ntfyConfigured={ntfyConfigured} saving={savingAlerts === target.id} onAlerts={enabled => void toggleAlerts(target, enabled)} />
+                  </details>
 
                   {/* Missing write permission auto-fix button */}
-                  {!stats.writable && (
+                  {stats.exists && !stats.writable && (
                     <div className="rounded-lg bg-amber-950/40 border border-amber-800/40 p-3 text-xs text-amber-300 mb-3 flex flex-col gap-2">
                       <div className="flex items-start gap-2">
                         <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
@@ -862,7 +917,7 @@ export default function StorageManagementPage() {
                     </div>
                   )}
 
-                  {stats.error && stats.writable && (
+                  {stats.error && (!stats.exists || stats.writable) && (
                     <div className="rounded-lg bg-rose-950/40 border border-rose-800/40 p-2.5 text-xs text-rose-300 mb-3 flex items-start gap-2">
                       <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
                       <span>{stats.error}</span>
@@ -871,8 +926,8 @@ export default function StorageManagementPage() {
                 </div>
 
                 {/* Card Actions */}
-                <div className="flex items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
-                  <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {!target.isDefault && (
                       <button
                         onClick={() => handleSetDefault(target.id)}
@@ -883,10 +938,11 @@ export default function StorageManagementPage() {
                     )}
                     <button
                       onClick={() => handleTriggerCleanup(target.id)}
+                      disabled={cleaningUpAll || cleanupExecuting || !target.enabled || !stats.isOnline}
                       className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 active:scale-95 transition-all"
-                      title="Löscht veraltete Segmente gemäß Regeln"
+                      title="Zeigt betroffene Clips, ohne sie zu löschen"
                     >
-                      Jetzt bereinigen
+                      {cleaningUpAll ? 'Prüfe …' : 'Bereinigungsvorschau'}
                     </button>
                   </div>
 
@@ -916,6 +972,7 @@ export default function StorageManagementPage() {
       )}
 
       {/* Add Storage Modal */}
+      {cleanupPreview && <CleanupPreviewModal preview={cleanupPreview} busy={cleanupExecuting} onClose={() => setCleanupPreview(null)} onConfirm={() => void confirmCleanup()} />}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
           <div className="relative w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">

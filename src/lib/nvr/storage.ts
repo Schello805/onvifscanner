@@ -23,6 +23,8 @@ export type StorageStats = {
   estimatedDailyBytes?: number;
   estimatedDaysRemaining?: number | null;
   error?: string;
+  volumeId?: string;
+  cameraUsage?: Array<{ cameraId: string; bytes: number; files: number; last24hBytes: number }>;
 };
 
 export type DiscoveredVolume = {
@@ -88,9 +90,16 @@ export async function getStorageStats(targetPath: string, summary = false): Prom
   try {
     const basic = await runStorageIO("probe", { path: targetPath });
     const stats = summary ? basic : await runStorageIO("stats", { path: targetPath }).catch((error: Error) => ({ ...basic, error: `Archivstatistik nicht verfügbar: ${error.message}` }));
-    const usedBytes = Math.max(0, stats.totalBytes - stats.freeBytes);
-    return { ...result, ...stats, exists: true, writable: true, isOnline: true, usedBytes, usagePercent: stats.totalBytes ? Math.round(100 * usedBytes / stats.totalBytes) : 0 };
+    const usedBytes = Math.max(0, basic.totalBytes - basic.freeBytes);
+    return { ...result, ...stats, ...basic, exists: true, writable: true, isOnline: true, usedBytes, usagePercent: basic.totalBytes ? Math.round(100 * usedBytes / basic.totalBytes) : 0 };
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && ['EACCES', 'EROFS'].includes(String(error.code))) {
+      try {
+        const readable = await runStorageIO('probeRead', { path: targetPath });
+        const usedBytes = Math.max(0, readable.totalBytes - readable.freeBytes);
+        return { ...result, ...readable, exists: true, isOnline: true, writable: false, usedBytes, usagePercent: readable.totalBytes ? Math.round(100 * usedBytes / readable.totalBytes) : 0, error: 'Speicher erreichbar, aber nicht beschreibbar.' };
+      } catch {}
+    }
     return { ...result, error: error instanceof Error ? error.message : String(error) };
   }
 }

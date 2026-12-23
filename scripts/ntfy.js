@@ -231,5 +231,12 @@ async function sendCameraNotification(prisma, camera, message, options = {}) {
   return { sent: anySent, ...results };
 }
 
-module.exports = { sendCameraNotification, fetchCameraImage };
+async function sendStorageNotification(prisma, name, message, recovered = false) {
+  const settings = await prisma.settings.findUnique({ where: { id: 'default' } });
+  const topic = String(settings?.ntfyTopic || '').trim();
+  if (!topic) return false;
+  const response = await publishNtfy(`${normalizeNtfyServer(settings?.ntfyServer)}/${encodeURIComponent(topic)}`, `Speicher: ${name}\n${message}`, null, { title: recovered ? 'NVR: Speicher wieder bereit' : 'NVR: Speicher prüfen', tags: 'floppy_disk,warning', priority: recovered ? 'default' : 'high' });
+  return response.ok;
+}
+module.exports = { sendCameraNotification, fetchCameraImage, sendStorageNotification };
 
