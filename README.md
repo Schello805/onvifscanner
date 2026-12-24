@@ -4,7 +4,11 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.31.0: Bewegungsmarkierungen in der Wiedergabe
+## Neu in 0.31.1: Speicherreserve nur für Aufnahmeziele
+
+- Ein ungenutzter lokaler Speicher löst keinen Hinweis wegen des 10-GB-Aufnahmepuffers mehr aus. Die Reserve gilt für das Standard-Aufnahmeziel, kamerazugewiesene Ziele und vorhandene Aufnahmearchive – auch auf dem Systemlaufwerk, wenn dort tatsächlich Aufnahmen gespeichert werden. Oberfläche und Hintergrundwarnungen verwenden dieselbe Regel; unbekannte Archive bleiben vorsichtshalber geschützt. Allgemeine Warnungen ab 85% Belegung sowie bei Ausfällen und Schreibfehlern bleiben erhalten.
+
+## Seit 0.31.0: Bewegungsmarkierungen in der Wiedergabe
 
 - Zum gespeicherten Ereigniszeitpunkt erscheint für drei Videosekunden der bestätigte Bewegungsbereich samt Uhrzeit. Die Markierung richtet sich nach der tatsächlichen Videoposition, auch beim Springen, 2×, Vollbild und Transcode-Offsets; schwarze Ränder werden berücksichtigt. Unter **Mehr → Bewegungsmarkierungen** abschaltbar. Kein erneutes Encodieren der Aufnahme und keine laufende Objektverfolgung.
 - Neue Server-Bildanalyse-Ereignisse speichern Quellmaße und normalisierte Positionen im bestehenden Ereignis-JSON. Ältere oder reine ONVIF-Ereignisse ohne eindeutige Positionsdaten zeigen nur Zeitpunkt und „keine Positionsdaten gespeichert“. Keine nachträglich geschätzten Rechtecke. Die Analyse und das Aufnahmeprofil müssen dasselbe Sichtfeld zeigen.

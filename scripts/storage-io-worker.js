@@ -122,6 +122,24 @@ function retentionPlan(files, args, freeBytes, now = Date.now()) {
   return selected;
 }
 
+function recordingPresence(target) {
+  let inspected = 0;
+  const walk = (directory, depth) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (++inspected > 2000) return undefined;
+      if (entry.name.startsWith('.') || /\.(?:partial|tmp)\./i.test(entry.name)) continue;
+      if (entry.isFile() && /\.(?:mp4|m4s|ts)$/i.test(entry.name)) return true;
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        if (depth >= 16) return undefined;
+        const found = walk(path.join(directory, entry.name), depth + 1);
+        if (found !== false) return found;
+      }
+    }
+    return false;
+  };
+  try { return walk(target, 0); } catch { return undefined; }
+}
+
 function execute(operation, args) {
   const target = args.path ? path.resolve(args.path) : '';
   if (operation === 'mkdir') {
@@ -172,7 +190,7 @@ function execute(operation, args) {
     fs.mkdirSync(target, { recursive: true });
   }
   const disk = probe(target, operation === 'test' || operation === 'probe' || operation === 'stats' || operation === 'retention', args.expectedMount);
-  if (operation === 'probe' || operation === 'probeRead' || operation === 'test') return { ...disk, created };
+  if (operation === 'probe' || operation === 'probeRead' || operation === 'test') return { ...disk, created, ...(args.checkRecordings ? { hasRecordings: recordingPresence(target) } : {}) };
   if (operation === 'inventory') return { ...disk, files: inventory(target, args) };
   if (operation === 'recordingHealth') {
     const cameras = [];
@@ -212,7 +230,7 @@ function execute(operation, args) {
       if (Date.now() - file.mtimeMs <= 86400000) camera.last24hBytes += file.size;
       cameras.set(file.cameraId, camera);
     }
-    return { ...disk, cameraUsage: [...cameras.values()].sort((first, second) => second.last24hBytes - first.last24hBytes), recordingsCount: files.length, recordingsSizeBytes: size, estimatedDailyBytes: daily, estimatedDaysRemaining: daily && disk.freeBytes ? Math.max(1, Math.floor(disk.freeBytes / daily)) : null };
+    return { ...disk, archiveKnown: true, cameraUsage: [...cameras.values()].sort((first, second) => second.last24hBytes - first.last24hBytes), recordingsCount: files.length, recordingsSizeBytes: size, estimatedDailyBytes: daily, estimatedDaysRemaining: daily && disk.freeBytes ? Math.max(1, Math.floor(disk.freeBytes / daily)) : null };
   }
   if (operation === 'retentionPreview') {
     const selected = retentionPlan(inventory(target, { recursive: true }), args, disk.freeBytes);

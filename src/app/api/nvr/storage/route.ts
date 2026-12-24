@@ -9,6 +9,7 @@ import { effectiveRecordingMode } from "@/lib/recordingPolicy";
 import path from "path";
 import { readOperationalState } from "@/lib/operations";
 const { readStorageTelemetry, readStorageAlerts, saveStorageAlert } = require("../../../../../scripts/storage-observer");
+const { storageReserveApplies } = require("../../../../../scripts/storage-reserve-policy");
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -80,6 +81,7 @@ export async function GET(request: Request) {
           enabled: t.enabled,
           maxDays: t.maxDays,
           minFreeSpaceGb: t.minFreeSpaceGb,
+          reserveApplies: storageReserveApplies(t, stats.archiveKnown ? stats.recordingsCount > 0 : undefined),
           assignedCamerasCount: assignedCameras.length,
           assignedCameras,
           defaultCamerasCount: unassignedDefaultCameras.length,

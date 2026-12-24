@@ -8,6 +8,7 @@ const { execute, retentionPlan } = require('./storage-io-worker');
 const { createCleanupPreview } = require('./storage-cleanup-preview');
 const { createStorageObserver, saveStorageAlert, readStorageAlerts, readStorageTelemetry } = require('./storage-observer');
 const { sendStorageNotification } = require('./ntfy');
+const { storageReserveApplies } = require('./storage-reserve-policy');
 
 async function main() {
   const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'storage-dashboard-')));
@@ -15,10 +16,15 @@ async function main() {
   let observer;
   try {
     await fs.mkdir(path.join(root, 'camera'), { recursive: true });
+    assert.equal(execute('probe', { path: root, checkRecordings: true }).hasRecordings, false);
+    await fs.writeFile(path.join(root, 'ignored.partial.mp4'), 'in progress');
+    await fs.writeFile(path.join(root, 'readme.txt'), 'not a recording');
+    assert.equal(execute('probe', { path: root, checkRecordings: true }).hasRecordings, false);
     const old = path.join(root, 'camera', '2020-01-01_10-00-00.mp4');
     const recent = path.join(root, 'camera', '2026-01-01_10-00-00.mp4');
     await fs.writeFile(old, 'old'); await fs.utimes(old, new Date(0), new Date(0));
     await fs.writeFile(recent, 'recent');
+    assert.equal(execute('probe', { path: root, checkRecordings: true }).hasRecordings, true);
     const target = { id: 'target', name: 'Local', path: root, enabled: true, maxDays: 14, minFreeSpaceGb: 0 };
     const prisma = { storageTarget: { findMany: async () => target.enabled ? [target] : [], findUnique: async () => target }, motionRecording: { updateMany: async () => {} }, settings: { findUnique: async () => ({ ntfyTopic: 'test', ntfyServer: 'https://notify.example' }) } };
     let time = Date.now();
@@ -87,6 +93,24 @@ async function main() {
     assert.equal(telemetry.targets.target.state, 'unwritable');
     assert.equal(telemetry.targets.target.history.at(-1).usedPercent, null);
     assert.equal(notifications.length, 2);
+    await observer.stop();
+    const reserveDirectory = path.join(directory, 'reserve-observer');
+    let hasRecordings = false;
+    const reserveTarget = { ...target, minFreeSpaceGb: 10, isDefault: false, _count: { cameras: 0 } };
+    const reservePrisma = { storageTarget: { findMany: async () => [reserveTarget] } };
+    observer = createStorageObserver({ directory: reserveDirectory, now: () => time, io: async (operation, args) => {
+      assert.equal(operation, 'probe');
+      assert.equal(args.checkRecordings, reserveTarget._count.cameras ? undefined : true);
+      return { totalBytes: 20 * 1024 ** 3, freeBytes: 9.3 * 1024 ** 3, hasRecordings };
+    } });
+    await observer.check(reservePrisma); await observer.check(reservePrisma);
+    assert.equal((await readStorageTelemetry(reserveDirectory)).targets.target.state, 'healthy');
+    hasRecordings = true;
+    await observer.check(reservePrisma); await observer.check(reservePrisma);
+    assert.equal((await readStorageTelemetry(reserveDirectory)).targets.target.state, 'low');
+    hasRecordings = false; reserveTarget._count.cameras = 1;
+    await observer.check(reservePrisma); await observer.check(reservePrisma);
+    assert.equal((await readStorageTelemetry(reserveDirectory)).targets.target.state, 'low');
     const originalFetch = global.fetch;
     let published = null;
     global.fetch = async (url, options) => { published = { url, options }; return new Response('ok'); };
@@ -106,6 +130,17 @@ async function main() {
     assert.equal(loaded.exports.storageIssues([{ ...reserve, enabled: false }]).length, 0);
     assert.equal(loaded.exports.storageIssues([{ ...reserve, stats: { ...reserve.stats, isOnline: false } }])[0].reasons.length, 1);
     assert.equal(loaded.exports.storageIssues([sample]).length, 0);
+    const unused = { ...reserve, assignedCameras: [], stats: { ...reserve.stats, archiveKnown: true, recordingsCount: 0 } };
+    assert.equal(storageReserveApplies(unused), false);
+    assert.equal(storageReserveApplies({ ...unused, isDefault: true }), true);
+    assert.equal(storageReserveApplies({ ...unused, _count: { cameras: 1 } }), true);
+    assert.equal(storageReserveApplies(unused, true), true);
+    assert.equal(storageReserveApplies({}), true);
+    assert.equal(loaded.exports.storageIssues([unused]).length, 0);
+    assert.equal(loaded.exports.storageIssues([{ ...unused, reserveApplies: false }]).length, 0);
+    assert.equal(loaded.exports.storageIssues([{ ...unused, stats: { ...unused.stats, recordingsCount: 1 } }]).length, 1);
+    assert.equal(loaded.exports.storageIssues([{ ...unused, stats: { ...unused.stats, usagePercent: 90 } }])[0].reasons.length, 1);
+    assert.equal(loaded.exports.storageIssues([{ ...unused, stats: { ...unused.stats, writable: false } }])[0].reasons.length, 1);
     console.log('Storage dashboard passed: non-destructive previews, exact/revalidated deletions, token expiry/replay, protected/outside files, usage, volume deduplication, alert opt-in, recovery and ntfy.');
   } finally { await observer?.stop(); await fs.rm(directory, { recursive: true, force: true }); }
 }

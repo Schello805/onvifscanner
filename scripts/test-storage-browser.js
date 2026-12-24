@@ -18,6 +18,7 @@ async function main() {
     const target = { id: 'one', name: 'NVR', path: '/mnt/recordings', enabled: true, isDefault: true, maxDays: 14, minFreeSpaceGb: 10, assignedCamerasCount: 1, alertsEnabled: false, assignedCameras: [{ id: 'camera', name: 'Garage', isRecording: true }], defaultCameras: [], stats: { exists: true, writable: true, isOnline: true, volumeId: 'disk', totalBytes: 100 * 1024 ** 3, freeBytes: 50 * 1024 ** 3, usedBytes: 50 * 1024 ** 3, usagePercent: 50, recordingsCount: 100, recordingsSizeBytes: 20 * 1024 ** 3, estimatedDailyBytes: 5 * 1024 ** 3, estimatedDaysRemaining: 10, cameraUsage: [{ cameraId: 'camera', bytes: 20 * 1024 ** 3, files: 100, last24hBytes: 5 * 1024 ** 3 }] }, telemetry: { checkedAt: now, state: 'healthy', history: [120000, 60000, 0].map(offset => ({ timestamp: now - offset, usedPercent: 50 })) } };
     const targets = [target, { ...target, id: 'two', name: 'Zweiter Pfad', path: '/mnt/other', isDefault: false, minFreeSpaceGb: 60 }, { ...target, id: 'offline', name: 'NAS offline', assignedCameras: [], stats: { ...target.stats, volumeId: 'offline', exists: false, isOnline: false, writable: false, totalBytes: 0, freeBytes: 0, error: 'Speicher nicht erreichbar' } }];
     const actions = [];
+    targets.push({ ...target, id: 'system', name: 'Lokaler Speicher', isDefault: false, assignedCamerasCount: 0, assignedCameras: [], reserveApplies: false, stats: { ...target.stats, volumeId: 'system', totalBytes: 20 * 1024 ** 3, freeBytes: 9.3 * 1024 ** 3, usagePercent: 53.5, recordingsCount: 0, recordingsSizeBytes: 0, cameraUsage: [] } });
     const cleanupPaths = [];
     let failed = false;
     server = http.createServer(async (request, response) => {
@@ -52,8 +53,8 @@ async function main() {
     await page.goto(`http://127.0.0.1:${server.address().port}/nvr/storage`);
     await page.getByRole('region', { name: 'Speicherübersicht' }).waitFor();
     const overview = page.getByRole('region', { name: 'Speicherübersicht' });
-    await overview.getByText('50.0 GB', { exact: true }).waitFor();
-    await overview.getByText('2 / 3', { exact: true }).waitFor();
+    await overview.getByText('59.3 GB', { exact: true }).waitFor();
+    await overview.getByText('3 / 4', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     const hintsButton = page.getByRole('button', { name: /Hinweise ansehen/ });
     assert.equal(await hintsButton.getAttribute('aria-expanded'), 'false');
@@ -61,6 +62,7 @@ async function main() {
     const hints = page.getByRole('region', { name: 'Speicherhinweise', exact: true });
     await hints.getByText(/weniger als der eingestellte Puffer von 60.0 GB/).waitFor();
     await hints.getByText(/Speicher nicht erreichbar oder nicht eingehängt/).waitFor();
+    assert.equal(await hints.getByRole('heading', { name: 'Lokaler Speicher', exact: true }).count(), 0);
     await hints.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Zweiter Pfad', exact: true }) }).getByRole('link', { name: 'Zum Speicherziel', exact: true }).click();
     assert.equal(new URL(page.url()).hash, '#storage-two');
     assert.equal(await page.locator('#storage-two details').evaluate(element => element.open), true);
@@ -87,6 +89,8 @@ async function main() {
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await page.getByText('Speicherstatus derzeit nicht aktuell. Vorherige Daten bleiben sichtbar; erneut prüfen.', { exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'NVR', exact: true }).count(), 1);
+    await page.locator('#storage-system summary').click();
+    await page.locator('#storage-system').getByText('Nicht aktiv – kein Aufnahmeziel', { exact: true }).waitFor();
     await page.setViewportSize({ width: 1440, height: 1000 });
     if (process.env.UI_SCREENSHOT_DIR) {
       await fs.mkdir(process.env.UI_SCREENSHOT_DIR, { recursive: true });

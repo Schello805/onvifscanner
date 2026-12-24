@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { runStorageIO } = require('./storage-io');
 const { sendStorageNotification } = require('./ntfy');
+const { storageReserveApplies } = require('./storage-reserve-policy');
 
 async function readJson(filename, fallback) {
   try { if ((await fs.stat(filename)).size > 16000000) return fallback; const value = JSON.parse(await fs.readFile(filename, 'utf8')); return value && typeof value === 'object' && !Array.isArray(value) ? value : fallback; } catch { return fallback; }
@@ -39,7 +40,7 @@ function createStorageObserver({ io = runStorageIO, notify = sendStorageNotifica
     running = (async () => {
       saved ||= await readStorageTelemetry(directory);
       const alerts = await readStorageAlerts(directory);
-      const targets = await prisma.storageTarget.findMany({ where: { enabled: true }, take: 64 });
+      const targets = await prisma.storageTarget.findMany({ where: { enabled: true }, include: { _count: { select: { cameras: true } } }, take: 64 });
       const next = {};
       for (const target of targets) {
         if (stopped) break;
@@ -47,9 +48,10 @@ function createStorageObserver({ io = runStorageIO, notify = sendStorageNotifica
         let state = 'healthy';
         let disk = null;
         try {
-          disk = await io('probe', { path: target.path });
+          const knownRecordingTarget = target.isDefault || target._count?.cameras > 0;
+          disk = await io('probe', { path: target.path, ...(!knownRecordingTarget ? { checkRecordings: true } : {}) });
           const percent = disk.totalBytes > 0 ? (1 - disk.freeBytes / disk.totalBytes) * 100 : null;
-          if (disk.freeBytes < target.minFreeSpaceGb * 1024 ** 3 || percent >= 85) state = 'low';
+          if ((storageReserveApplies(target, disk.hasRecordings) && disk.freeBytes < target.minFreeSpaceGb * 1024 ** 3) || percent >= 85) state = 'low';
         } catch (error) { state = error.code === 'STORAGE_BUSY' ? 'unknown' : ['EACCES', 'EROFS'].includes(error.code) ? 'unwritable' : 'offline'; }
         if (stopped) break;
         const streak = old.observed === state && Number.isInteger(old.streak) ? Math.min(2, Math.max(0, old.streak)) + 1 : 1;

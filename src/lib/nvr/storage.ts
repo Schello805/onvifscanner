@@ -24,6 +24,7 @@ export type StorageStats = {
   estimatedDaysRemaining?: number | null;
   error?: string;
   volumeId?: string;
+  archiveKnown?: boolean;
   cameraUsage?: Array<{ cameraId: string; bytes: number; files: number; last24hBytes: number }>;
 };
 

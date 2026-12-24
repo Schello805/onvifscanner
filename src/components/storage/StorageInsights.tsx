@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useState } from "react";
 import { ChevronDown, ArrowRight } from "lucide-react";
+const { storageReserveApplies } = require("../../../scripts/storage-reserve-policy");
 
 export type StorageInsightTarget = {
-  id: string; name: string; enabled: boolean; minFreeSpaceGb: number; alertsEnabled?: boolean;
+  id: string; name: string; enabled: boolean; minFreeSpaceGb: number; alertsEnabled?: boolean; reserveApplies?: boolean;
   assignedCameras?: Array<{ id: string; name: string; isRecording: boolean }>;
   defaultCameras?: Array<{ id: string; name: string; isRecording: boolean }>;
   stats: { isOnline: boolean; writable: boolean; volumeId?: string; totalBytes: number; freeBytes: number; usagePercent: number; cameraUsage?: Array<{ cameraId: string; bytes: number; files: number; last24hBytes: number }> };
@@ -41,7 +42,7 @@ export function storageIssues(targets: StorageInsightTarget[]) {
     else {
       if (!target.stats.writable) reasons.push('Keine Schreibrechte. Berechtigungen oder Schreibschutz prüfen.');
       if (target.stats.usagePercent >= 85) reasons.push(`Belegung ${target.stats.usagePercent}%: Die Warnschwelle von 85% ist erreicht.`);
-      if (target.stats.freeBytes < target.minFreeSpaceGb * 1024 ** 3) reasons.push(`${storageBytes(target.stats.freeBytes)} frei – weniger als der eingestellte Puffer von ${storageBytes(target.minFreeSpaceGb * 1024 ** 3)}. Platz schaffen oder den Puffer in den Speicher-Einstellungen prüfen.`);
+      if (storageReserveApplies(target) && target.stats.freeBytes < target.minFreeSpaceGb * 1024 ** 3) reasons.push(`${storageBytes(target.stats.freeBytes)} frei – weniger als der eingestellte Puffer von ${storageBytes(target.minFreeSpaceGb * 1024 ** 3)}. Platz schaffen oder den Puffer in den Speicher-Einstellungen prüfen.`);
     }
     return reasons.length ? [{ id: target.id, name: target.name, reasons }] : [];
   });

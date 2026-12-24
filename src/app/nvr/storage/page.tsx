@@ -51,6 +51,7 @@ type StorageTargetItem = {
   totalEffectiveCamerasCount?: number;
   createdAt: string;
   alertsEnabled?: boolean;
+  reserveApplies?: boolean;
   telemetry?: StorageInsightTarget["telemetry"];
   stats: {
     path: string;
@@ -842,7 +843,7 @@ export default function StorageManagementPage() {
                     <div>
                       <span className="text-slate-500 block text-[11px]">Puffer-Schwelle:</span>
                       <span className="font-medium text-slate-200">
-                        {target.minFreeSpaceGb > 0 ? `Min. ${target.minFreeSpaceGb} GB frei` : "Deaktiviert"}
+                        {target.reserveApplies === false ? 'Nicht aktiv – kein Aufnahmeziel' : target.minFreeSpaceGb > 0 ? `Min. ${target.minFreeSpaceGb} GB frei` : "Deaktiviert"}
                       </span>
                     </div>
                     <div>
