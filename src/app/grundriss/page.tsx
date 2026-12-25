@@ -73,7 +73,99 @@ function LivePreview({camera, close}: {camera: Camera; close: () => void}) {
   </dialog>;
 }
 
+type Mode = "icons" | "images" | "live";
+
+function Snapshot({id, delay}: {id: string; delay: number}) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let url = "";
+    let pending = false;
+    let controller: AbortController | undefined;
+    let interval: number | undefined;
+    async function refresh() {
+      if (pending || document.hidden) return;
+      pending = true;
+      const request = new AbortController();
+      controller = request;
+      const timeout = window.setTimeout(() => request.abort(), 9000);
+      try {
+        const response = await fetch("/api/thumbnail?cameraId=" + encodeURIComponent(id) + "&size=256&quality=65", {signal: request.signal, cache:"no-store"});
+        if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) throw Error();
+        const blob = await response.blob();
+        if (request.signal.aborted) return;
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(blob);
+        setSrc(url);
+      } catch { setSrc(""); }
+      finally { window.clearTimeout(timeout); pending = false; }
+    }
+    const timer = window.setTimeout(() => {
+      void refresh();
+      interval = window.setInterval(refresh, 10000);
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+      controller?.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id, delay]);
+  return src ? <img alt="" src={src} onError={() => setSrc("")} className="absolute inset-0 h-full w-full object-cover"/> : <Video size={18}/>;
+}
+
+function PlanMedia({cameras, mode, select, moving}: {
+  cameras: (Camera & {point: Point})[]; mode: Mode; select: (id: string) => void; moving: (camera: Camera) => unknown;
+}) {
+  const {prepareLiveStream, stopLive, livePlaybackUrls, liveWhepUrls, liveHlsUrls, liveErrors} = useWallLiveStreams();
+  const [mobile, setMobile] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 639px)");
+    const update = () => setMobile(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const ids = JSON.stringify(mode === "live" ? cameras.slice(0, mobile ? 4 : undefined).map(camera => camera.id) : []);
+  useEffect(() => {
+    const list: string[] = JSON.parse(ids);
+    const timers = list.map((id,index) => window.setTimeout(() => {
+      void prepareLiveStream(id,"sub").catch(() => {});
+    }, index * 500));
+    return () => {
+      timers.forEach(timer => window.clearTimeout(timer));
+      list.forEach(stopLive);
+    };
+  }, [ids, prepareLiveStream, stopLive]);
+  return cameras.map((camera,index) => {
+    const {id,name} = camera;
+    const fallback = mode === "live" && (liveErrors[id] || (mobile && index >= 4));
+    const live = mode === "live" && livePlaybackUrls[id];
+    return <div key={id} style={{left:"clamp(var(--half),"+camera.point.x+"%,100% - var(--half))",top:"clamp(23px,"+camera.point.y+"%,100% - 23px)"}}
+      className={"absolute grid -translate-x-1/2 -translate-y-1/2 place-items-center overflow-hidden border-2 bg-slate-950 shadow-xl hover:z-20 focus-within:z-20 " +
+      (mode === "icons" ? "size-11 rounded-full [--half:22px] " : "h-11 w-[72px] rounded-lg [--half:36px] md:h-[60px] md:w-[104px] md:[--half:52px] ") +
+      (moving(camera) ? "border-amber-300 text-amber-300 ring-4 ring-amber-400/60" : camera.online == null ? "border-slate-400 text-slate-400" : camera.online ? "border-emerald-400 text-emerald-300" : "border-rose-400 text-rose-400")}>
+      {mode === "icons" ? <Video size={20}/> : live ?
+        <div className="pointer-events-none absolute inset-0"><WebRtcPlayer title={name} playbackUrl={live} whepUrl={liveWhepUrls[id]} hlsUrl={liveHlsUrls[id]} showAudioToggle={false} className="h-full w-full"/></div>
+        : mode === "images" || fallback ? <Snapshot id={id} delay={index * Math.min(300,9000/cameras.length)}/> : <Video size={18}/>}
+      {mode !== "icons" && <span className="absolute inset-x-0 bottom-0 truncate bg-black/70 px-1 text-center text-[9px] text-white">{fallback ? "Bild · " : ""}{name}</span>}
+      <button aria-label={name} title={name} className="absolute inset-0 z-10 h-full w-full" onClick={event => {event.stopPropagation(); select(id);}}/>
+    </div>;
+  });
+}
+
 export default function FloorPlan() {
+  const [mode, setMode] = useState<Mode>("icons");
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden);
+    update();
+    document.addEventListener("visibilitychange",update);
+    try {
+      const saved = localStorage.getItem("nvr.plan.mode");
+      if (saved === "images" || saved === "live") setMode(saved);
+    } catch {}
+    return () => document.removeEventListener("visibilitychange",update);
+  }, []);
   const [editing, setEditing] = useState(false);
   const [stats, setStats] = useState(false);
   const [rows, setRows] = useState<Camera[]>([]);
@@ -171,6 +263,15 @@ export default function FloorPlan() {
         <button className={button + (!stats ? active : "")} onClick={() => setStats(false)}><MapPinned size={17}/> Plan</button>
         <button className={button + (stats ? active : "")} onClick={() => setStats(true)}><ChartColumn size={17}/> Statistik</button>
       </div>
+      {!stats && !editing && <select aria-label="Kameraansicht" className={button+" bg-slate-900 text-cyan-200"} value={mode} onChange={event => {
+        const value = event.target.value as Mode;
+        setMode(value);
+        try { localStorage.setItem("nvr.plan.mode",value); } catch {}
+      }}>
+        <option value="icons">Symbole</option>
+        <option value="images">Bilder · 10 s</option>
+        <option value="live">Live</option>
+      </select>}
       {!stats ? <button className={button+(editing ? active : "")} onClick={() => {select(""); setEditing(!editing);}}>{editing ? "Fertig" : "Bearbeiten"}</button> : <strong>Kameravergleich · 24 h</strong>}
     </div>
     {!stats && !editing && current && <LivePreview camera={current} close={() => select("")}/>}
@@ -191,12 +292,8 @@ export default function FloorPlan() {
           style={{backgroundImage:"linear-gradient(#33415555 1px,transparent 1px),linear-gradient(90deg,#33415555 1px,transparent 1px)",backgroundSize:"28px 28px"}}>
           {plan.image && <img alt="Grundriss" draggable={false} src={plan.image} className="block h-auto w-full"/>}
           {!plan.image && !Object.keys(plan.pins).length && <p className="absolute inset-0 grid place-items-center text-center text-sm text-slate-400">Bild unten laden oder über „Bearbeiten“ Kameras platzieren</p>}
-          {rows.map(camera => {
-            const point = plan.pins[camera.id];
-            return point && <button key={camera.id} aria-label={camera.name} title={camera.name} onClick={event => {event.stopPropagation(); select(camera.id);}}
-              style={{left:"clamp(22px,"+point.x+"%,100% - 22px)",top:"clamp(22px,"+point.y+"%,100% - 22px)"}}
-              className={"absolute grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white bg-slate-950 shadow-xl " + (moving(camera) ? "text-amber-300 ring-4 ring-amber-400/60" : camera.online == null ? "text-slate-400" : camera.online ? "text-emerald-300" : "text-rose-400") + (selected === camera.id ? " outline outline-4 outline-cyan-400" : "")}><Video size={20}/></button>;
-          })}
+          <PlanMedia cameras={rows.filter(camera => plan.pins[camera.id]).map(camera => ({...camera,point:plan.pins[camera.id]}))}
+            mode={editing || !visible || current ? "icons" : mode} select={select} moving={moving}/>
         </div>
         <p className="text-xs text-slate-400">{editing ? "Kamera auswählen, dann zum Platzieren oder Verschieben auf den Plan tippen." : "Pin oder Kameranamen für die Livevorschau antippen."} Bild und Positionen bleiben in diesem Browser.</p>
       </section>

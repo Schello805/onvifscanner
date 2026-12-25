@@ -50,6 +50,17 @@ async function main() {
     await page.reload();
     await page.getByText(/Plan laden/).waitFor();
     assert.equal(await page.getByAltText('Grundriss').count(), 0);
+    const mode = page.getByLabel('Kameraansicht');
+    const imageRequest = page.waitForRequest('**/api/thumbnail?**');
+    await mode.selectOption('images');
+    assert.equal(new URL((await imageRequest).url()).searchParams.get('cameraId'), 'one');
+    await page.reload();
+    await page.getByText(/Plan laden/).waitFor();
+    assert.equal(await mode.inputValue(), 'images');
+    const liveRequest = page.waitForRequest('**/api/stream/prepare');
+    await mode.selectOption('live');
+    assert.equal((await liveRequest).postDataJSON().quality, 'sub');
+    await mode.selectOption('icons');
     const stream = page.waitForRequest('**/api/stream/prepare');
     await page.locator('section button[aria-label="Garage"]').click();
     assert.deepEqual((await stream).postDataJSON(), {cameraId:'one',quality:'sub'});
