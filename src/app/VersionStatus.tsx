@@ -262,12 +262,14 @@ export function VersionStatus(props: { currentVersion: string }) {
   const latestVersion = info?.latestVersion;
   const updateCommand = info?.updateCommand || DEFAULT_UPDATE_CMD;
 
-  // Rollback versions: filter out currently active version
+  const installed = info?.currentVersion || installedVersionRef.current;
+  const [major, minor] = normalizeVersionClient(installed);
   const availableRollbackVersions = (info?.availableVersions || []).filter((v) => {
-    const cleanCurrent = (info?.currentVersion || installedVersionRef.current).replace(/^v/i, "");
-    const cleanV = v.replace(/^v/i, "");
-    return cleanCurrent !== cleanV;
+    if (!/^v?\d+\.\d+\.\d+$/i.test(v)) return false;
+    const [tagMajor, tagMinor] = normalizeVersionClient(v);
+    return tagMajor === major && tagMinor === minor && compareVersionsClient(v, installed) < 0;
   });
+  const validTarget = selectedRollbackVersion === "main" || availableRollbackVersions.includes(selectedRollbackVersion);
 
   function estimateProgressPercent(logText: string, offline: boolean, count: number): number {
     if (offline) return 92;
@@ -436,7 +438,7 @@ export function VersionStatus(props: { currentVersion: string }) {
 
   async function handleTriggerRollback(e: React.MouseEvent) {
     e.stopPropagation();
-    if (!selectedRollbackVersion) return;
+    if (!validTarget) return;
     const ok = window.confirm(
       `Möchtest du wirklich auf Version ${selectedRollbackVersion} zurücksetzen?\n\nEin Sicherheits-Backup der Datenbank wird vor dem Rollback automatisch erstellt.`
     );
@@ -624,7 +626,7 @@ export function VersionStatus(props: { currentVersion: string }) {
           </span>
           <div className="flex items-center gap-1.5">
             <select
-              value={selectedRollbackVersion}
+              value={validTarget ? selectedRollbackVersion : ""}
               onChange={(e) => setSelectedRollbackVersion(e.target.value)}
               className="grow bg-slate-900 border border-slate-700/80 rounded-lg px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-indigo-500"
             >
@@ -639,7 +641,7 @@ export function VersionStatus(props: { currentVersion: string }) {
             <button
               type="button"
               onClick={handleTriggerRollback}
-              disabled={!selectedRollbackVersion || updating}
+              disabled={!validTarget || updating}
               className="rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 border border-slate-600 px-2.5 py-1 text-[11px] font-medium transition cursor-pointer"
             >
               Wechseln

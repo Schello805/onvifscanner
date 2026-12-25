@@ -37,7 +37,7 @@ async function main() {
         const local = url.searchParams.get('local') === '1';
         response.setHeader('Content-Type', 'application/json');
         if (local ? localFailure : backendFailure) { response.statusCode = 503; response.end('{}'); return; }
-        const body = JSON.stringify({ currentVersion: local ? current : (backendCurrent || current), latestVersion: local ? undefined : latest, updateAvailable: reportedFlag, availableVersions: [], checkedAt: new Date().toISOString() });
+        const body = JSON.stringify({ currentVersion: local ? current : (backendCurrent || current), latestVersion: local ? undefined : latest, updateAvailable: reportedFlag, availableVersions: ['v0.18.63', 'v0.20.3', 'v0.21.21', 'v0.21.22'], checkedAt: new Date().toISOString() });
         if (!local && backendDelay) setTimeout(() => response.end(body), backendDelay);
         else response.end(body);
         return;
@@ -72,6 +72,8 @@ async function main() {
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.getByText('Rev. v0.21.22', { exact: true }).waitFor();
     await page.getByText('aktuell', { exact: true }).waitFor();
+    await page.locator('option[value="v0.21.21"]').waitFor({state:'attached', timeout:3000});
+    assert.deepEqual(await page.locator('select option').evaluateAll(options => options.map(option => option.value)), ['', 'main', 'v0.21.21']);
     assert.equal(await badge().count(), 0);
     latest = '0.21.23'; reportedFlag = false;
     await refresh(); await badge().waitFor();
