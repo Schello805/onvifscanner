@@ -46,6 +46,7 @@ jobs:
           npm run test:operations:browser
           npm run test:storage:browser
           npm run test:camera-edit:browser
+          node scripts/test-floorplan-browser.js
           npm run test:live-start:browser
           npm run test:wall-streams:browser
           node scripts/test-operations.js --media

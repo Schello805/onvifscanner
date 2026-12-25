@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const MAX_CACHE_ENTRIES = 160;
 const thumbUrlCache = new Map<string, string>();
@@ -27,10 +27,23 @@ export function useScrubThumbnail(
   clipId: string | undefined,
   offsetSec: number | undefined
 ): { url: string | null; loading: boolean } {
-  const quantized =
+  const requested =
     clipId && typeof offsetSec === "number" && Number.isFinite(offsetSec)
       ? Math.max(0, Math.floor(offsetSec / 5) * 5)
       : null;
+  const latest = useRef(requested);
+  latest.current = requested;
+  const [sample, setSample] = useState<{id: string; seconds: number | null} | null>(null);
+  const visible = requested !== null;
+  useEffect(() => {
+    if (!clipId || !visible) { setSample(null); return; }
+    const update = () => setSample(previous => previous?.id === clipId && previous.seconds === latest.current
+      ? previous : { id: clipId, seconds: latest.current });
+    update();
+    const timer = window.setInterval(update, 450);
+    return () => window.clearInterval(timer);
+  }, [clipId, visible]);
+  const quantized = visible && sample && sample.id === clipId ? sample.seconds : null;
   const cacheKey = clipId && quantized !== null ? `${clipId}:${quantized}` : null;
 
   const [state, setState] = useState<{ key: string | null; url: string | null; loading: boolean }>({
@@ -85,7 +98,7 @@ export function useScrubThumbnail(
           );
         }
       }
-    }, 180);
+    }, 90);
 
     return () => {
       window.clearTimeout(timer);

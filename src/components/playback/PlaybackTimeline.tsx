@@ -375,6 +375,10 @@ export function PlaybackTimeline({ pb, embedded = false }: { pb: PlaybackState; 
             const recording = recordingAtPosition(seconds);
             missingRecording.current = recording ? null : seconds;
             if (recording) {
+              if (recording.clip.cameraId !== pb.selectedCameraId) {
+                pb.setSelectedCameraId(recording.clip.cameraId);
+                pb.setSelectedCameraIds(previous => [recording.clip.cameraId, ...previous.filter(id => id !== recording.clip.cameraId)].slice(0, 4));
+              }
               openClipWithOffset(recording.clip, Math.max(0, seconds - recording.startSec));
             }
           }}
@@ -522,7 +526,7 @@ export function PlaybackTimeline({ pb, embedded = false }: { pb: PlaybackState; 
                     <div
                       className="pointer-events-none absolute bottom-full mb-2.5 z-50 -translate-x-1/2 overflow-hidden rounded-xl border border-white/20 bg-slate-950/95 shadow-2xl shadow-black/90"
                       style={{
-                        left: `${Math.max(8, Math.min(92, hoverScrubber.pct * 100))}%`,
+                        left: `clamp(78px, ${hoverScrubber.pct * 100}%, 100% - 78px)`,
                       }}
                     >
                       <div className="relative h-[86px] w-[152px] bg-black">
@@ -543,7 +547,7 @@ export function PlaybackTimeline({ pb, embedded = false }: { pb: PlaybackState; 
                   <div
                     className="absolute top-1 pointer-events-none z-40 -translate-x-1/2 rounded-md bg-slate-950/95 border border-slate-700 px-2 py-0.5 text-[11px] text-white shadow-xl whitespace-nowrap flex items-center gap-1.5"
                     style={{
-                      left: `${Math.max(5, Math.min(95, hoverScrubber.pct * 100))}%`,
+                      left: `clamp(74px, ${hoverScrubber.pct * 100}%, 100% - 74px)`,
                     }}
                   >
                     <span className="font-mono font-bold text-amber-300">{hoverScrubber.timeStr} Uhr</span>

@@ -356,6 +356,29 @@ async function main() {
     assert.equal(await decodePage.getByText(/vorzeitiger Stream-Abbruch/).count(), 0);
     assert.deepEqual(errors, []);
     await decodeContext.close();
+    breakManifests = false;
+    slowClip = '';
+    const sync = await browser.newPage({ timezoneId: 'Europe/Berlin' });
+    await sync.goto(url);
+    await sync.waitForFunction(() => window.pb?.clips.length === 3);
+    await sync.evaluate(() => {
+      window.pb.setIsMuted(true);
+      window.pb.setSelectedCameraId('camera');
+      window.pb.setSelectedCameraIds(['camera', 'other-camera']);
+      window.pb.openClipWithOffset(window.pb.clips.find(clip => clip.id === 'first'), 14);
+    });
+    await sync.waitForFunction(() => {
+      const primary = window.pb.videoRef.current;
+      const other = document.querySelector('video[src*="other"]');
+      return other && !other.paused && primary.currentTime > 14 && Math.abs(primary.currentTime - other.currentTime - 12) < 0.4;
+    });
+    await sync.getByRole('button', { name: '2x', exact: true }).click();
+    await sync.waitForFunction(() => document.querySelector('video[src*="other"]')?.playbackRate === 2);
+    await sync.evaluate(() => window.pb.togglePlay());
+    await sync.waitForFunction(() => document.querySelector('video[src*="other"]')?.paused);
+    await sync.evaluate(() => window.pb.openClipWithOffset(window.pb.activeClip, 6));
+    await sync.getByText('Keine Aufnahme zu dieser Uhrzeit').waitFor();
+    await sync.close();
     console.log('Desktop/mobile playback tests passed: exact seek, live scrub preview, throttled mouse/touch drag, keyboard, cross-clip timeline, stable page scroll, canceled requests/gestures, gaps, pause, 2x, next clip, preserved list, HTTP-500, failed prefetch, decoder recovery and bounded compatible-segment fallback at the same position.');
   } finally {
     await browser?.close();

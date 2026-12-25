@@ -6,6 +6,7 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
   Radar,
+  MapPinned,
   LayoutGrid,
   Film,
   HardDrive,
@@ -92,6 +93,12 @@ const NAV_ITEMS: NavItem[] = [
     activeBorder: "border-cyan-500/40",
     activeText: "text-cyan-200",
     dotColor: "bg-cyan-500",
+  },
+  {
+    href: "/grundriss", label: "Grundriss", labelEn: "Floor plan", mobileLabel: "Plan", mobileLabelEn: "Map",
+    description: "Grundriss & Kamerastatistik", descriptionEn: "Floor plan & camera statistics",
+    icon: MapPinned, color: "text-teal-400", activeBg: "bg-teal-500/15", activeBorder: "border-teal-500/40",
+    activeText: "text-teal-200", dotColor: "bg-teal-500",
   },
 ];
 
@@ -272,7 +279,7 @@ export function Navigation({
           className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-800/80 bg-slate-950/90 backdrop-blur-2xl px-2 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom,0px))] shadow-[0_-8px_30px_rgba(0,0,0,0.7)]"
           aria-label={t("Mobile Schnellnavigation", "Mobile quick navigation")}
         >
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-5 gap-1">
             {NAV_ITEMS.map((item) => {
               const active = isItemActive(item);
               const Icon = item.icon;

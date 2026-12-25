@@ -4,7 +4,14 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.31.2: Auswahl der Mindest-Bewegungsfläche korrigiert
+## Neu in 0.32.0: Grundriss, Kameravergleich und Wiedergabe
+
+- **Grundriss → Plan**: JPG, PNG oder WebP bis 2 MB laden, Kamera wählen und Position antippen. Der Plan bleibt lokal im jeweiligen Browser. Status alle fünf Sekunden bei geöffneter Ansicht, Bewegungen der letzten Minute hervorgehoben.
+- **Grundriss → Statistik**: 24 Stunden Ereignisse und Offline-Wechsel, Archivgröße und geschätzte Schreibrate aus vorhandenen Dateien. Fehlalarme können unter den jüngsten 100 Ereignissen pro Kamera lokal markiert werden. Kein automatisches Training.
+- **Wiedergabe**: Bis zu vier Kameras auswählen. Die erste gibt die Zeit vor, weitere Kacheln spielen stumm über den direkten Aufnahmestream (Browser-Codec-Unterstützung erforderlich). Beim Ziehen werden Vorschauen im 5-Sekunden-Raster angefordert.
+- **Meldungen**: Der Capture-Dienst sendet die erste Bewegungsmeldung sofort und bündelt weitere pro Kamera für 90 Sekunden. Ab drei Meldungen folgt eine Zusammenfassung. Statusmeldungen und Aufnahmen bleiben unabhängig. Mit `MOTION_BUNDLE_SECONDS=0` im Capture-Dienst deaktivierbar. Der Dienst muss den neuen Code laden.
+
+## Seit 0.31.2: Auswahl der Mindest-Bewegungsfläche korrigiert
 
 - Ganze Prozentwerte bleiben nach der Auswahl und beim erneuten Öffnen des Kamera-Editors sichtbar ausgewählt. Optionswerte stimmen jetzt mit der numerischen Kameraeinstellung überein; Standard bleibt die globale Vorgabe. Browser-Regressionstest prüft alle Optionen auf Desktop und Smartphone.
 

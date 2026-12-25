@@ -31,7 +31,7 @@ import {
 import { formatSeconds, formatGermanDateLong } from "@/components/playback/playbackUtils";
 import type { CameraSimple, RecordingClip, MotionEvent } from "@/components/playback/playbackTypes";
 import type { PlaybackState } from "./usePlaybackPage";
-import { recordingPlaybackMoment, recordingDayPosition } from "./playbackTiming";
+import { recordingPlaybackMoment, recordingStart } from "./playbackTiming";
 
 const recordingClockFormatter = new Intl.DateTimeFormat("de-DE", {
   hour: "2-digit",
@@ -78,6 +78,8 @@ function SecondaryCameraTile({
   showMotionMarkers: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [failedUrl, setFailedUrl] = useState("");
+  const [waiting, setWaiting] = useState(true);
   const segSec = (camera.recordSegmentMinutes || 15) * 60;
 
   // Find the clip of this camera covering masterDaySec
@@ -86,7 +88,7 @@ function SecondaryCameraTile({
       (c) => c.cameraId === camera.id && (!selectedDate || c.dateStr === selectedDate)
     );
     for (const clip of camClips) {
-      const startSec = recordingDayPosition(clip, selectedDate || clip.dateStr);
+      const startSec = recordingStart(clip);
       const isBogus =
         typeof clip.durationSeconds === "number" &&
         clip.durationSeconds > 0 &&
@@ -121,8 +123,8 @@ function SecondaryCameraTile({
     }
     const targetOffset = matched.offsetSec;
     const drift = Math.abs((video.currentTime || 0) - targetOffset);
-    const maxAllowedDrift = isScrubbing ? 0.25 : Math.max(1.2, 0.8 * playbackRate);
-    if (video.readyState >= 1 && drift > maxAllowedDrift) {
+    const maxAllowedDrift = isPlaying && !isScrubbing ? 0.35 : 0.04;
+    if (video.readyState >= 1 && !video.seeking && drift > maxAllowedDrift) {
       try {
         video.currentTime =
           Number.isFinite(video.duration) && video.duration > 0
@@ -130,12 +132,14 @@ function SecondaryCameraTile({
             : targetOffset;
       } catch {}
     }
-    if (isPlaying && !isScrubbing) {
-      if (video.paused) void video.play().catch(() => undefined);
+    if (isPlaying && !isScrubbing && !video.ended && !video.error) {
+      if (video.paused) void video.play().catch(error => {
+        if (error.name !== "AbortError" && videoRef.current === video) setFailedUrl(streamUrl);
+      });
     } else {
       if (!video.paused) video.pause();
     }
-  }, [matched, isPlaying, playbackRate, isScrubbing]);
+  }, [matched, isPlaying, playbackRate, isScrubbing, streamUrl]);
 
   return (
     <div
@@ -146,6 +150,11 @@ function SecondaryCameraTile({
         <video
           ref={videoRef}
           src={streamUrl}
+          key={streamUrl}
+          onLoadStart={() => {setWaiting(true); setFailedUrl("");}}
+          onWaiting={() => setWaiting(true)}
+          onCanPlay={() => setWaiting(false)}
+          onError={() => setFailedUrl(streamUrl)}
           muted
           playsInline
           preload="auto"
@@ -169,6 +178,9 @@ function SecondaryCameraTile({
         </div>
       )}
 
+      {matched && failedUrl === streamUrl ? (
+        <button type="button" className="absolute z-20 rounded-lg bg-slate-900 p-3 text-xs text-amber-200" onClick={() => {setFailedUrl(""); videoRef.current?.load();}}>Stream nicht verfügbar · Erneut laden</button>
+      ) : matched && waiting ? <span className="pointer-events-none absolute rounded-lg bg-black/75 px-3 py-2 text-xs text-sky-200">Synchronisiere …</span> : null}
       {/* Top-Left Camera Badge */}
       {matched && <MotionEventOverlay videoRef={videoRef} clip={matched.clip} events={motionEvents} duration={matched.duration} enabled={showMotionMarkers} />}
       <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/70 px-2 py-1 text-xs font-semibold text-white backdrop-blur-sm border border-white/10">
@@ -359,7 +371,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
     : null;
 
   const masterDaySec = activeClip
-    ? recordingDayPosition(activeClip, selectedDate || activeClip.dateStr) + effectiveCurrentTime
+    ? recordingStart(activeClip) + effectiveCurrentTime
     : pb.timelineStartMin * 60;
 
   return (
@@ -376,11 +388,17 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
           playerFullscreen ? "h-full max-w-none rounded-none border-none" : ""
         }`}
       >
+        {isMultiView && <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-900 px-3 py-2 text-xs">
+          <span className="rounded-md bg-sky-400/15 px-2 py-1 font-semibold text-sky-200">Synchron · {activeIds.length} Kameras</span>
+          <span className="text-amber-300">Zeitgeber: {activeClip?.cameraName || "–"}</span>
+          <span className="hidden text-slate-400 md:inline">Bild anklicken, um den Zeitgeber zu wechseln</span>
+          <button type="button" className="ml-auto rounded-lg border border-slate-700 px-3 py-2 text-white hover:bg-slate-800" onClick={() => selectSingleCamera(selectedCameraId)}>Einzelbild</button>
+        </div>}
         {/* Video Viewport: Single Cinema View (1x1) or Synchronized Multi-Camera Grid (up to 2x2) */}
         <div
           className={
             isMultiView
-              ? `grid grid-cols-1 sm:grid-cols-2 gap-1.5 bg-slate-950 p-1.5 ${
+              ? `grid min-h-0 overflow-y-auto sm:grid-cols-2 gap-1.5 bg-slate-950 p-1.5 ${activeIds.length > 2 ? "grid-cols-2" : "grid-cols-1"} ${
                   playerFullscreen ? "flex-1 items-center" : ""
                 }`
               : `relative bg-black flex items-center justify-center overflow-hidden ${
@@ -718,7 +736,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                 clips={clips}
                 selectedDate={selectedDate}
                 masterDaySec={masterDaySec}
-                isPlaying={isPlaying}
+                isPlaying={isPlaying && !playerPreparing && !playerError && hasVideoFrame}
                 playbackRate={effectivePlaybackRate}
                 isScrubbing={pb.isScrubbing}
                 motionEvents={pb.motionEvents}
@@ -753,9 +771,10 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                   <div
                     className="pointer-events-none absolute bottom-full mb-2 z-50 -translate-x-1/2 flex flex-col items-center"
                     style={{
-                      left: `${Math.max(8, Math.min(92, clipHover.ratio * 100))}%`,
+                      left: `clamp(78px, ${clipHover.ratio * 100}%, 100% - 78px)`,
                     }}
                   >
+                    {clipHoverThumb.loading && !clipHoverThumb.url && <span className="rounded-lg bg-slate-900 px-3 py-2 text-xs text-sky-200">Vorschau lädt …</span>}
                     {clipHoverThumb.url && (
                       <div className="mb-1 overflow-hidden rounded-xl border border-white/20 bg-black shadow-2xl">
                         {/* eslint-disable-next-line @next/next/no-img-element */}

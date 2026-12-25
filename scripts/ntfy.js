@@ -118,7 +118,16 @@ async function publishNtfy(url, notification, attachment, options = {}) {
 const { sendTelegramNotification } = require('./telegram');
 const { hasSubscriptions, sendWebPushNotification } = require('./webpush');
 
-async function sendCameraNotification(prisma, camera, message, options = {}) {
+const { createMotionBundle } = require('./motion-bundle');
+const bundledMotion = createMotionBundle(deliverCameraNotification, setTimeout, process.env.MOTION_BUNDLE_SECONDS === '0' ? 0 : 90000);
+
+function sendCameraNotification(prisma, camera, message, options = {}) {
+  const deliver = !options.force && !options.statusNotification && !options.recordingNotification && message.startsWith('Bewegung erkannt')
+    ? bundledMotion : deliverCameraNotification;
+  return deliver(prisma, camera, message, options);
+}
+
+async function deliverCameraNotification(prisma, camera, message, options = {}) {
   if (!camera?.notificationsEnabled && !options.force) return { sent: false, reason: 'disabled' };
 
   const settings = await prisma.settings.findUnique({ where: { id: 'default' } });

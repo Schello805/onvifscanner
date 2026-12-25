@@ -37,7 +37,7 @@ export default function PlaybackPage() {
 
   const lastCameraRef = useRef<string>("");
   const videoCurrentTimeRef = useRef<number>(0);
-  videoCurrentTimeRef.current = videoCurrentTime || 0;
+  videoCurrentTimeRef.current = (pb.playbackOffset || 0) + (videoCurrentTime || 0);
   const [timelapseOpen, setTimelapseOpen] = useState(false);
 
   // Beim Öffnen ohne Kamera-Parameter automatisch erste Kamera mit Aufnahmen vorwählen

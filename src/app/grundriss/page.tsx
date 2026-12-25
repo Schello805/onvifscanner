@@ -1,0 +1,169 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { MapPinned, ChartColumn, Upload, Video } from "lucide-react";
+
+type Camera = {
+  id: string; ip: string; name: string; online: boolean | null; last: string | null;
+  events?: number; outages?: number; recent?: { id: string; timestamp: string; message: string }[];
+};
+type Point = { x: number; y: number };
+type Plan = { image: string; pins: Record<string, Point> };
+type Usage = { cameraId: string; bytes: number; last24hBytes: number };
+const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-700 px-3 text-sm hover:border-cyan-400";
+const active = " bg-cyan-400/15 text-cyan-200 border-cyan-400/60";
+const storageKey = "nvr.plan.v1";
+const time = (stamp: string) => new Date(stamp).toLocaleTimeString("de-DE");
+function playback(camera: Camera, stamp?: string) {
+  const params = new URLSearchParams({ cameraId: camera.id });
+  if (stamp) {
+    const date = new Date(stamp);
+    params.set("date", [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-"));
+    params.set("at", time(stamp));
+  }
+  return "/wiedergabe?" + params;
+}
+
+export default function FloorPlan() {
+  const [stats, setStats] = useState(false);
+  const [rows, setRows] = useState<Camera[]>([]);
+  const [usage, setUsage] = useState<Usage[]>([]);
+  const [plan, setPlan] = useState<Plan>({ image: "", pins: {} });
+  const [selected, select] = useState("");
+  const [error, setError] = useState("");
+  const [stale, setStale] = useState(false);
+  const [flags, setFlags] = useState<string[]>([]);
+  const [sort, setSort] = useState("events");
+  const [now, setNow] = useState(Date.now);
+  const board = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) setPlan(JSON.parse(saved));
+      setFlags(JSON.parse(localStorage.getItem("nvr.false") || "[]"));
+    } catch { setError("Lokale Einstellungen nicht lesbar."); }
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    let pending = false;
+    async function refresh() {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const response = await fetch("/api/nvr/overview" + (stats ? "?stats" : ""), { signal, cache: "no-store" });
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (!signal.aborted) { setRows(data); setNow(Date.now()); setStale(false); }
+      } catch { if (!signal.aborted) setStale(true); }
+      finally { pending = false; }
+    }
+    void refresh();
+    if (stats) fetch("/api/nvr/storage", { signal }).then(response => response.json()).then(data => {
+      if (!signal.aborted) setUsage(data.targets.flatMap((target: { stats: { cameraUsage?: Usage[] } }) => target.stats.cameraUsage || []));
+    }).catch(() => setUsage([]));
+    const timer = setInterval(refresh, stats ? 60000 : 5000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [stats]);
+
+  function save(next: Plan) {
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); setPlan(next); setError(""); }
+    catch { setError("Speichern fehlgeschlagen. Bitte ein kleineres Bild verwenden oder Browserspeicher prüfen."); }
+  }
+  function upload(file?: File) {
+    if (!file) return;
+    if (!["image/jpeg","image/png","image/webp"].includes(file.type) || file.size > 2000000) {
+      setError("Bitte JPG, PNG oder WebP bis 2 MB auswählen."); return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => save({ ...plan, image: image.src });
+      image.onerror = () => setError("Bild nicht lesbar.");
+      image.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  }
+  const moving = (camera: Camera) => camera.last && now - Date.parse(camera.last) < 60000 && !stale;
+  const current = rows.find(camera => camera.id === selected);
+  const comparisons = rows.map(camera => {
+    const files = usage.filter(item => item.cameraId === camera.id || item.cameraId === camera.ip);
+    const bytes = files.reduce((total,item) => total + item.bytes, 0);
+    const daily = files.reduce((total,item) => total + item.last24hBytes, 0);
+    const falseCount = camera.recent?.filter(event => flags.includes(event.id)).length || 0;
+    return { camera, bytes, daily, falseCount, known: files.length > 0, events: camera.events || 0, outages: camera.outages || 0 };
+  }).sort((first, second) => sort === "name" ? first.camera.name.localeCompare(second.camera.name,"de") :
+    second[sort as "events" | "bytes" | "daily" | "outages" | "falseCount"] - first[sort as "events" | "bytes" | "daily" | "outages" | "falseCount"]);
+  return <main className="mx-auto max-w-7xl space-y-4 px-3 py-5 pb-28 text-slate-100">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-xl font-semibold">{stats ? "Kameravergleich · 24 Stunden" : "Grundriss"}</h1>
+      <div className="flex gap-2">
+        <button className={button + (!stats ? active : "")} onClick={() => setStats(false)}><MapPinned size={17}/> Plan</button>
+        <button className={button + (stats ? active : "")} onClick={() => setStats(true)}><ChartColumn size={17}/> Statistik</button>
+      </div>
+    </div>
+    {stale && <p role="alert" className="text-amber-300">Kamerastatus nicht aktuell.</p>}
+    {error && <p role="alert" className="text-rose-300">{error}</p>}
+    {!stats ? <div className="grid items-start gap-4 lg:grid-cols-[1fr_290px]">
+      <section className="min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+          <label className={button + " cursor-pointer focus-within:ring"}><Upload size={16}/> Plan laden<input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onChange={event => upload(event.target.files?.[0])}/></label>
+          {plan.image && <button className={button} onClick={() => save({...plan,image:""})}>Bild entfernen</button>}
+          <span className="text-emerald-300">● Online</span><span className="text-rose-300">● Offline</span><span className="text-amber-300">● Bewegung · 60 s</span>
+        </div>
+        <div ref={board} onClick={event => {
+          if (!current || !board.current) return;
+          const rect = board.current.getBoundingClientRect();
+          save({...plan,pins:{...plan.pins,[current.id]:{x:100*(event.clientX-rect.left)/rect.width,y:100*(event.clientY-rect.top)/rect.height}}});
+        }} className={"relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 " + (plan.image ? "" : "aspect-[4/3] ") + (current ? " cursor-crosshair" : "")}
+          style={{backgroundImage:"linear-gradient(#33415555 1px,transparent 1px),linear-gradient(90deg,#33415555 1px,transparent 1px)",backgroundSize:"28px 28px"}}>
+          {plan.image && <img alt="Grundriss" draggable={false} src={plan.image} className="block h-auto w-full"/>}
+          {!plan.image && !Object.keys(plan.pins).length && <p className="absolute inset-0 grid place-items-center text-center text-sm text-slate-400">Plan laden oder direkt auf dem Raster platzieren</p>}
+          {rows.map(camera => {
+            const point = plan.pins[camera.id];
+            return point && <button key={camera.id} aria-label={camera.name} title={camera.name} onClick={event => {event.stopPropagation(); select(camera.id);}}
+              style={{left:"clamp(22px,"+point.x+"%,100% - 22px)",top:"clamp(22px,"+point.y+"%,100% - 22px)"}}
+              className={"absolute grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white bg-slate-950 shadow-xl " + (moving(camera) ? "text-amber-300 ring-4 ring-amber-400/60" : camera.online == null ? "text-slate-400" : camera.online ? "text-emerald-300" : "text-rose-400") + (selected === camera.id ? " outline outline-4 outline-cyan-400" : "")}><Video size={20}/></button>;
+          })}
+        </div>
+        <p className="text-xs text-slate-400">Kamera auswählen, dann zum Platzieren oder Verschieben auf den Plan tippen. Bild und Positionen bleiben in diesem Browser.</p>
+      </section>
+      <aside className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-3">
+        {current && <div className="space-y-2 border-b border-slate-700 pb-3 text-sm">
+          <strong>{current.name}</strong><p>{current.last ? "Bewegung: "+new Date(current.last).toLocaleString("de-DE") : "Keine Bewegung gespeichert"}</p>
+          <div className="flex flex-wrap gap-2"><Link className={button+active} href={playback(current,current.last || undefined)}>Wiedergabe</Link>
+          {plan.pins[current.id] && <button className={button} onClick={() => {const pins={...plan.pins}; delete pins[current.id]; save({...plan,pins});}}>Pin entfernen</button>}
+          <button className={button} onClick={() => select("")}>Fertig</button></div>
+        </div>}
+        {rows.map(camera => <button key={camera.id} className={button+" w-full justify-start "+(camera.id===selected ? active : "")} onClick={() => select(camera.id)}>
+          <span className={moving(camera) ? "text-amber-300" : camera.online === null ? "text-slate-500" : camera.online ? "text-emerald-300" : "text-rose-400"}>●</span>{camera.name}
+          {plan.pins[camera.id] && <MapPinned size={14} className="ml-auto"/>}</button>)}
+      </aside>
+    </div> : <>
+      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+        <select aria-label="Sortieren nach" className={button+" bg-slate-900 text-white"} value={sort} onChange={event => setSort(event.target.value)}>
+          {Object.entries({events:"Ereignisse",name:"Name",bytes:"Archivgröße",daily:"Schreibrate",outages:"Ausfälle",falseCount:"Fehlalarme"}).map(([key,title]) => <option key={key} value={key}>{title}</option>)}
+        </select>
+        Ø Schreibrate aus Dateigrößen der letzten 24 h, kein Live-Netzwerkdurchsatz. Fehlalarme: lokale Markierungen unter den letzten 100 Ereignissen je Kamera.
+      </div>
+      {comparisons.map(({camera,bytes,daily,known,falseCount}) => <details key={camera.id} className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+        <summary className="cursor-pointer text-sm"><strong>{camera.name}</strong> · {camera.online == null ? "Unbekannt" : camera.online ? "Online" : "Offline"}
+          <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-5">
+            {Object.entries({"Ereignisse":camera.events,"Ausfälle":camera.outages,"Fehlalarme":falseCount,"Archiv":known?(bytes/1024**3).toFixed(2)+" GB":"–","Ø Schreiben":known?(daily*8/86400/1e6).toFixed(2)+" Mbit/s":"–"}).map(([title,value]) => <div key={title}><span className="block text-xs text-slate-400">{title}</span><b className="text-cyan-200">{value ?? "–"}</b></div>)}
+          </div>
+        </summary>
+        {!camera.recent?.length && <p className="pt-3 text-xs">Keine aktuellen Ereignisse</p>}
+        {camera.recent?.map(event => <div key={event.id} className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2 text-sm">
+          <Link className="text-cyan-300 underline" href={playback(camera,event.timestamp)}>{time(event.timestamp)} · {event.message || "Bewegung"}</Link>
+          <button className={button+(flags.includes(event.id)?active:"")} aria-pressed={flags.includes(event.id)} onClick={() => {
+            const next = flags.includes(event.id) ? flags.filter(id => id!==event.id) : [...flags,event.id].slice(-5000);
+            try {localStorage.setItem("nvr.false",JSON.stringify(next));setFlags(next);} catch {setError("Markierung konnte nicht gespeichert werden.");}
+          }}>Fehlalarm</button>
+        </div>)}
+      </details>)}
+    </>}
+  </main>;
+}

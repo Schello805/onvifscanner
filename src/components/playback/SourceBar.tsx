@@ -58,10 +58,10 @@ export function SourceBar({
         <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
           <span
             className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/90 px-2 text-[11px] font-semibold text-slate-400 shrink-0"
-            title="Bis zu 4 Kameras gleichzeitig anklicken (0% Server-CPU durch Direkt-Streaming)"
+            title="Weitere Kameras für die synchronisierte Wiedergabe auswählen"
           >
             <Grid2x2 className="h-3.5 w-3.5 text-sky-400" />
-            <span className="font-mono text-white">{activeIds.length}/4</span>
+            <span className="text-sky-200">Synchron {activeIds.length}/4</span>
           </span>
 
           {cameras.map((cam) => {
@@ -71,6 +71,7 @@ export function SourceBar({
             return (
               <button
                 key={cam.id}
+                aria-pressed={isSelected}
                 type="button"
                 onClick={() => toggleCameraSelection(cam.id)}
                 onDoubleClick={() => selectSingleCamera(cam.id)}

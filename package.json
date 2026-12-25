@@ -1,6 +1,6 @@
 {
   "name": "onvifscanner",
-  "version": "0.31.2",
+  "version": "0.32.0",
   "private": true,
   "description": "Local-first camera discovery, monitoring and NVR for ONVIF/RTSP cameras.",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -28,7 +28,7 @@
     "test": "npm run test:motion-policy && npm run test:object-detection-policy && npm run test:object-detector && npm run test:build && npm run test:license-plate-reader && npm run test:image-annotator && npm run test:legacy-rtsp && npm run test:storage && npm run test:operations && npm run test:live-start && npm run test:foundation && npm run test:update-workflow && npm run test:resources",
     "test:object-detector": "node scripts/test-object-detector.js",
     "test:build": "node scripts/test-build.js",
-    "test:motion-policy": "node scripts/test-motion-policy.js && node scripts/test-motion-overlay.js",
+    "test:motion-policy": "node scripts/test-motion-policy.js && node scripts/test-motion-overlay.js && node scripts/test-motion-bundle.js",
     "test:motion-overlay:browser": "node scripts/test-motion-overlay-browser.js",
     "test:object-detection-policy": "node scripts/test-object-detection-policy.js",
     "test:license-plate-reader": "node scripts/test-license-plate-reader.js",
