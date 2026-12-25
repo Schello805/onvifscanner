@@ -6,7 +6,6 @@ import { usePathname } from "next/navigation";
 type VersionInfo = {
   currentVersion: string;
   latestVersion?: string;
-  availableVersions?: string[];
   updateAvailable: boolean;
   updateCommand: string;
   repoUrl: string;
@@ -23,8 +22,6 @@ const RAW_PACKAGE_JSON_URL =
   "https://raw.githubusercontent.com/Schello805/onvifscanner/main/package.json";
 const API_PACKAGE_JSON_URL =
   "https://api.github.com/repos/Schello805/onvifscanner/contents/package.json?ref=main";
-const API_TAGS_URL =
-  "https://api.github.com/repos/Schello805/onvifscanner/tags?per_page=15";
 
 function normalizeVersionClient(version: string): number[] {
   return version
@@ -64,7 +61,6 @@ async function fetchWithTimeout(url: string, parentSignal: AbortSignal, timeoutM
 async function fetchGitHubDirectFromBrowser(
   currentVersion: string,
   signal: AbortSignal,
-  existingTags?: string[]
 ): Promise<VersionInfo | null> {
   let latestVersion: string | undefined;
 
@@ -110,27 +106,9 @@ async function fetchGitHubDirectFromBrowser(
 
   if (!latestVersion) return null;
 
-  let availableVersions = existingTags && existingTags.length > 0 ? existingTags : [];
-  if (availableVersions.length === 0) {
-    try {
-      const tagsRes = await fetchWithTimeout(API_TAGS_URL, signal, 3000);
-      if (tagsRes.ok) {
-        const tagsData = await tagsRes.json();
-        if (Array.isArray(tagsData)) {
-          availableVersions = tagsData
-            .map((item: { name?: unknown }) => String(item?.name || "").trim())
-            .filter(Boolean);
-        }
-      }
-    } catch {
-      // Optional rollback tags
-    }
-  }
-
   return {
     currentVersion,
     latestVersion,
-    availableVersions,
     updateAvailable: compareVersionsClient(latestVersion, currentVersion) > 0,
     updateCommand: DEFAULT_UPDATE_CMD,
     repoUrl: DEFAULT_REPO_URL,
@@ -144,7 +122,6 @@ export function VersionStatus(props: { currentVersion: string }) {
   const [checking, setChecking] = useState(true);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [selectedRollbackVersion, setSelectedRollbackVersion] = useState("");
   const [updating, setUpdating] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [updateMessage, setUpdateMessage] = useState("");
@@ -217,11 +194,11 @@ export function VersionStatus(props: { currentVersion: string }) {
         return;
       }
       if (localConfirmed) {
-        const fallback = await fetchGitHubDirectFromBrowser(currentVersion, controller.signal, backend?.availableVersions);
+        const fallback = await fetchGitHubDirectFromBrowser(currentVersion, controller.signal);
         if (controller.signal.aborted) return;
         if (fallback) { apply(fallback); return; }
       }
-      apply({ currentVersion, updateAvailable: false, availableVersions: backend?.availableVersions || [], updateCommand: DEFAULT_UPDATE_CMD, repoUrl: DEFAULT_REPO_URL, error: backend?.error || (localConfirmed ? failure : "Installierte Serverversion konnte nicht geprüft werden") });
+      apply({ currentVersion, updateAvailable: false, updateCommand: DEFAULT_UPDATE_CMD, repoUrl: DEFAULT_REPO_URL, error: backend?.error || (localConfirmed ? failure : "Installierte Serverversion konnte nicht geprüft werden") });
     } finally {
       if (!controller.signal.aborted) setChecking(false);
     }
@@ -261,15 +238,6 @@ export function VersionStatus(props: { currentVersion: string }) {
   const checkFailed = Boolean(info?.error && !info.latestVersion);
   const latestVersion = info?.latestVersion;
   const updateCommand = info?.updateCommand || DEFAULT_UPDATE_CMD;
-
-  const installed = info?.currentVersion || installedVersionRef.current;
-  const [major, minor] = normalizeVersionClient(installed);
-  const availableRollbackVersions = (info?.availableVersions || []).filter((v) => {
-    if (!/^v?\d+\.\d+\.\d+$/i.test(v)) return false;
-    const [tagMajor, tagMinor] = normalizeVersionClient(v);
-    return tagMajor === major && tagMinor === minor && compareVersionsClient(v, installed) < 0;
-  });
-  const validTarget = selectedRollbackVersion === "main" || availableRollbackVersions.includes(selectedRollbackVersion);
 
   function estimateProgressPercent(logText: string, offline: boolean, count: number): number {
     if (offline) return 92;
@@ -392,21 +360,21 @@ export function VersionStatus(props: { currentVersion: string }) {
     }
   }
 
-  async function executeUpdateOrRollback(targetVersion?: string) {
+  async function executeUpdate() {
     checkControllerRef.current?.abort();
     setChecking(false);
     try { window.localStorage.removeItem(VERSION_CACHE_KEY); } catch {}
     setUpdating(true);
     setRestarting(false);
     setUpdatePercent(6);
-    setUpdateMessage(targetVersion ? `Rollback auf ${targetVersion} startet…` : "Update startet im Hintergrund…");
+    setUpdateMessage("Update startet im Hintergrund…");
     try {
       const res = await fetch("/api/update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
         keepalive: true,
-        body: JSON.stringify(targetVersion ? { targetVersion } : {}),
+        body: JSON.stringify({}),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
@@ -415,7 +383,7 @@ export function VersionStatus(props: { currentVersion: string }) {
         updateMonitorRef.current?.abort();
         const controller = new AbortController();
         updateMonitorRef.current = controller;
-        void waitForUpdatedServer(controller, targetVersion);
+        void waitForUpdatedServer(controller);
       } else {
         setUpdateMessage(data.error || `Aktion konnte nicht gestartet werden (HTTP ${res.status}).`);
         setUpdating(false);
@@ -428,22 +396,12 @@ export function VersionStatus(props: { currentVersion: string }) {
 
   async function handleUpdate(e: React.MouseEvent) {
     e.stopPropagation();
-    void executeUpdateOrRollback();
+    void executeUpdate();
   }
 
   async function handleRecheck(e: React.MouseEvent) {
     e.stopPropagation();
     void runVersionCheck(true);
-  }
-
-  async function handleTriggerRollback(e: React.MouseEvent) {
-    e.stopPropagation();
-    if (!validTarget) return;
-    const ok = window.confirm(
-      `Möchtest du wirklich auf Version ${selectedRollbackVersion} zurücksetzen?\n\nEin Sicherheits-Backup der Datenbank wird vor dem Rollback automatisch erstellt.`
-    );
-    if (!ok) return;
-    void executeUpdateOrRollback(selectedRollbackVersion);
   }
 
   async function handleCopy(e: React.MouseEvent) {
@@ -467,7 +425,7 @@ export function VersionStatus(props: { currentVersion: string }) {
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         className="cursor-pointer focus:outline-none focus:ring-1 focus:ring-white/20 rounded-full"
-        title="Klicken für Update- & Rollback-Details"
+        title="Klicken für Update-Details"
       >
         {updateAvailable ? (
           <span className="inline-flex items-center rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/20 transition">
@@ -619,38 +577,6 @@ export function VersionStatus(props: { currentVersion: string }) {
           </>
         )}
 
-        {/* Version Switch / Rollback Section */}
-        <div className="mt-3.5 pt-3 border-t border-white/10 space-y-2">
-          <span className="block text-slate-400 text-[10px] uppercase tracking-wide font-semibold">
-            Version wechseln / Rollback:
-          </span>
-          <div className="flex items-center gap-1.5">
-            <select
-              value={validTarget ? selectedRollbackVersion : ""}
-              onChange={(e) => setSelectedRollbackVersion(e.target.value)}
-              className="grow bg-slate-900 border border-slate-700/80 rounded-lg px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="">Version wählen…</option>
-              <option value="main">main (neuester Stand)</option>
-              {availableRollbackVersions.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={handleTriggerRollback}
-              disabled={!validTarget || updating}
-              className="rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 border border-slate-600 px-2.5 py-1 text-[11px] font-medium transition cursor-pointer"
-            >
-              Wechseln
-            </button>
-          </div>
-          <p className="text-[10px] text-slate-500 leading-tight">
-            Sichert die Datenbank automatisch und schaltet auf den gewählten Release-Stand um.
-          </p>
-        </div>
       </div>
 
       {updating ? (
