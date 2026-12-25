@@ -916,12 +916,12 @@ export function CameraEditModal({
                           >
                             <option value="default">Standard (1.5 %)</option>
                             <option value="0.5">0.5 % (Sehr empfindlich)</option>
-                            <option value="1.0">1.0 % (Fein)</option>
+                            <option value="1">1.0 % (Fein)</option>
                             <option value="1.5">1.5 % (Standard)</option>
-                            <option value="2.0">2.0 % (Mittel)</option>
-                            <option value="3.0">3.0 % (Empfohlen bei Pflanzen/Wind)</option>
-                            <option value="5.0">5.0 % (Große Objekte / Personen)</option>
-                            <option value="8.0">8.0 % (Nur starke Bewegung)</option>
+                            <option value="2">2.0 % (Mittel)</option>
+                            <option value="3">3.0 % (Empfohlen bei Pflanzen/Wind)</option>
+                            <option value="5">5.0 % (Große Objekte / Personen)</option>
+                            <option value="8">8.0 % (Nur starke Bewegung)</option>
                           </select>
                           <span className="text-[10px] text-slate-400">
                             Ignoriert kleine schwankende Zweige außerhalb der Maske.

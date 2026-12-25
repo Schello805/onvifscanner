@@ -4,7 +4,11 @@
 
 # ONVIFscanner NVR
 
-## Neu in 0.31.1: Speicherreserve nur für Aufnahmeziele
+## Neu in 0.31.2: Auswahl der Mindest-Bewegungsfläche korrigiert
+
+- Ganze Prozentwerte bleiben nach der Auswahl und beim erneuten Öffnen des Kamera-Editors sichtbar ausgewählt. Optionswerte stimmen jetzt mit der numerischen Kameraeinstellung überein; Standard bleibt die globale Vorgabe. Browser-Regressionstest prüft alle Optionen auf Desktop und Smartphone.
+
+## Seit 0.31.1: Speicherreserve nur für Aufnahmeziele
 
 - Ein ungenutzter lokaler Speicher löst keinen Hinweis wegen des 10-GB-Aufnahmepuffers mehr aus. Die Reserve gilt für das Standard-Aufnahmeziel, kamerazugewiesene Ziele und vorhandene Aufnahmearchive – auch auf dem Systemlaufwerk, wenn dort tatsächlich Aufnahmen gespeichert werden. Oberfläche und Hintergrundwarnungen verwenden dieselbe Regel; unbekannte Archive bleiben vorsichtshalber geschützt. Allgemeine Warnungen ab 85% Belegung sowie bei Ausfällen und Schreibfehlern bleiben erhalten.
 
