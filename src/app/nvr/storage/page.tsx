@@ -63,6 +63,8 @@ type StorageTargetItem = {
     usedBytes: number;
     usagePercent: number;
     recordingsCount: number;
+    archiveKnown?: boolean;
+    writeError?: string;
     recordingsSizeBytes: number;
     estimatedDailyBytes?: number;
     estimatedDaysRemaining?: number | null;
@@ -130,6 +132,7 @@ export default function StorageManagementPage() {
   const [newMinFreeGb, setNewMinFreeGb] = useState(50);
   const [testingPath, setTestingPath] = useState(false);
   const [testResult, setTestResult] = useState<{
+    writeError?: string;
     ok: boolean;
     exists: boolean;
     writable: boolean;
@@ -536,7 +539,9 @@ export default function StorageManagementPage() {
         setRetentionStatus(data.status);
         const del = data.status.totalDeletedFiles || 0;
         const freed = data.status.totalFreedBytes || 0;
-        if (del > 0) {
+        if (del > 0 && freed === 0) {
+          toast.warning(`${del} Clips gelöscht, aber kein messbarer Platzgewinn. Vor weiterer Bereinigung Snapshots und Speicherpool prüfen.`);
+        } else if (del > 0) {
           toast.success(`Bereinigung abgeschlossen: ${del} alte Clips gelöscht (${formatBytes(freed)} freigegeben).`);
         } else if (!failures.length) {
           toast.info("Keine Dateien gelöscht. Inzwischen geänderte oder entfernte Clips werden übersprungen.");
@@ -741,6 +746,8 @@ export default function StorageManagementPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {targets.map((target) => {
             const stats = target.stats;
+            const full = stats.writeError === "ENOSPC" || (stats.isOnline && stats.totalBytes > 0 && stats.freeBytes === 0);
+            const repairable = !full && stats.writeError === "EACCES";
             const percent = stats.usagePercent || 0;
             const isWarn = percent > 85;
             const isCrit = percent > 95;
@@ -768,7 +775,7 @@ export default function StorageManagementPage() {
                     </div>
 
                     <div className="shrink-0 flex items-center gap-1.5">
-                      {stats.isOnline ? (
+                      {full ? <span className="rounded-full bg-rose-500/15 px-2 py-1 text-xs text-rose-300">Speicher voll</span> : stats.isOnline ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-400 border border-emerald-500/20">
                           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
                           Online
@@ -815,7 +822,7 @@ export default function StorageManagementPage() {
                     <div className="flex items-center justify-between text-[11px] text-slate-500 mt-1">
                       <span>{`Freier Speicher: ${formatBytes(stats.freeBytes)}`}</span>
                       <span>
-                        {`NVR-Clips: ${stats.recordingsCount} (${formatBytes(stats.recordingsSizeBytes)})`}
+                        {stats.archiveKnown ? `NVR-Clips: ${stats.recordingsCount} (${formatBytes(stats.recordingsSizeBytes)})` : "NVR-Clips: Anzahl unbekannt"}
                       </span>
                     </div>
 
@@ -869,10 +876,10 @@ export default function StorageManagementPage() {
                     <div>
                       <span className="text-slate-500 block text-[11px]">Schreibrechte:</span>
                       <span className="font-medium text-slate-200">
-                        {stats.writable ? (
+                        {full ? "Speicher voll" : stats.writable ? (
                           <span className="text-emerald-400">✓ Vorhanden</span>
                         ) : (
-                          <span className="text-rose-400">✗ Verweigert</span>
+                          <span className="text-rose-400">{repairable ? "✗ Verweigert" : "Nicht beschreibbar"}</span>
                         )}
                       </span>
                     </div>
@@ -881,7 +888,8 @@ export default function StorageManagementPage() {
                   </details>
 
                   {/* Missing write permission auto-fix button */}
-                  {stats.exists && !stats.writable && (
+                  {full && <p role="alert" className="mb-3 rounded-lg border border-rose-800 bg-rose-950/40 p-3 text-xs text-rose-200">Kein Platz für neue Aufnahmen. Freien Speicher, Inodes und bei ZFS die Snapshots prüfen. Eine Rechteänderung schafft keinen Platz.</p>}
+                  {stats.exists && !stats.writable && repairable && (
                     <div className="rounded-lg bg-amber-950/40 border border-amber-800/40 p-3 text-xs text-amber-300 mb-3 flex flex-col gap-2">
                       <div className="flex items-start gap-2">
                         <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
@@ -920,7 +928,7 @@ export default function StorageManagementPage() {
                     </div>
                   )}
 
-                  {stats.error && (!stats.exists || stats.writable) && (
+                  {stats.error && !full && !repairable && (
                     <div className="rounded-lg bg-rose-950/40 border border-rose-800/40 p-2.5 text-xs text-rose-300 mb-3 flex items-start gap-2">
                       <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
                       <span>{stats.error}</span>
@@ -1453,7 +1461,7 @@ export default function StorageManagementPage() {
                             </div>
                           </div>
                           {/* Direct repair button */}
-                          <button
+                          {testResult.writeError === "EACCES" && <button
                             type="button"
                             disabled={fixingPath === newPath.trim()}
                             onClick={() => handleFixPermissions(newPath)}
@@ -1461,8 +1469,8 @@ export default function StorageManagementPage() {
                           >
                             <Wrench className="h-3.5 w-3.5" />
                             {fixingPath === newPath.trim() ? "Repariere Berechtigungen..." : "Schreibrechte jetzt per Klick reparieren"}
-                          </button>
-                          {fixCommandsByPath[newPath.trim()] && (
+                          </button>}
+                          {testResult.writeError === "EACCES" && fixCommandsByPath[newPath.trim()] && (
                             <div className="mt-2 space-y-1.5 rounded-lg border border-amber-500/35 bg-black/55 p-2.5 text-[11px] text-slate-200">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="font-semibold text-amber-200">

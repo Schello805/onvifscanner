@@ -194,7 +194,7 @@ function execute(operation, args) {
     created = !fs.existsSync(target);
     fs.mkdirSync(target, { recursive: true });
   }
-  const disk = probe(target, operation === 'test' || operation === 'probe' || operation === 'stats', args.expectedMount);
+  const disk = probe(target, operation === 'test' || operation === 'probe', args.expectedMount);
   if (operation === 'retention' || operation === 'retentionDelete') fs.accessSync(target, fs.constants.W_OK);
   if (operation === 'probe' || operation === 'probeRead' || operation === 'test') return { ...disk, created, ...(args.checkRecordings ? { hasRecordings: recordingPresence(target) } : {}) };
   if (operation === 'inventory') return { ...disk, files: inventory(target, args) };

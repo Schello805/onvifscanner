@@ -30,6 +30,7 @@ async function main() {
       syncFs.writeFileSync = () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); };
       assert.throws(() => execute('probe', {path: root}), /Speicher voll/);
       assert.equal(execute('probeRead', {path: root}).totalBytes > 0, true);
+      assert.equal(execute('stats', {path: root}).recordingsCount, 2);
       const full = path.join(directory, 'full');
       await fs.mkdir(full);
       await fs.copyFile(old, path.join(full, 'old.mp4'));

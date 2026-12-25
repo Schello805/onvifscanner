@@ -25,6 +25,7 @@ export type StorageStats = {
   error?: string;
   volumeId?: string;
   archiveKnown?: boolean;
+  writeError?: string;
   cameraUsage?: Array<{ cameraId: string; bytes: number; files: number; last24hBytes: number }>;
 };
 
@@ -98,7 +99,11 @@ export async function getStorageStats(targetPath: string, summary = false): Prom
       try {
         const readable = await runStorageIO('probeRead', { path: targetPath });
         const usedBytes = Math.max(0, readable.totalBytes - readable.freeBytes);
-        return { ...result, ...readable, exists: true, isOnline: true, writable: false, usedBytes, usagePercent: readable.totalBytes ? Math.round(100 * usedBytes / readable.totalBytes) : 0, error: error.code === 'ENOSPC' ? 'Speicher voll (ENOSPC). Freien Platz und Inodes prüfen.' : 'Speicher erreichbar, aber nicht beschreibbar.' };
+        const archive = summary ? {} : await runStorageIO("stats", {path:targetPath}).catch(() => ({}));
+        const writeError = String(error.code);
+        const message = writeError === "ENOSPC" ? "Speicher voll (ENOSPC). Freien Platz und Inodes prüfen." :
+          writeError === "EROFS" ? "Dateisystem ist schreibgeschützt." : "Schreibzugriff verweigert.";
+        return { ...result, ...archive, ...readable, exists: true, isOnline: true, writable: false, writeError, usedBytes, usagePercent: readable.totalBytes ? Math.round(100 * usedBytes / readable.totalBytes) : 0, error: message };
       } catch {}
     }
     return { ...result, error: error instanceof Error ? error.message : String(error) };
@@ -197,7 +202,8 @@ export async function testStoragePath(targetPath: string, autoCreate = false) {
     const stats = await runStorageIO("test", { path: check.resolved, autoCreate });
     return { ...result, ...stats, ok: true, exists: true, writable: true, created: Boolean(stats.created) };
   } catch (error) {
-    return { ...result, error: error instanceof Error ? error.message : String(error) };
+    const writeError = error instanceof Error && "code" in error ? String(error.code) : undefined;
+    return { ...result, writeError, error: error instanceof Error ? error.message : String(error) };
   }
 }
 

@@ -85,6 +85,11 @@ async function main() {
     await page.getByRole('dialog', { name: 'Bereinigungsvorschau' }).waitFor({ state: 'hidden' });
     assert.deepEqual(actions, ['preview', 'preview', 'execute']);
     assert.deepEqual(cleanupPaths, ['/api/nvr/storage/cleanup/preview', '/api/nvr/storage/cleanup/preview', '/api/nvr/storage/cleanup/confirm']);
+    Object.assign(target.stats, {freeBytes:0,usagePercent:100,writable:false,writeError:'ENOSPC',archiveKnown:true});
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.locator('#storage-one').getByText(/Kein Platz für neue Aufnahmen/).waitFor({timeout:5000});
+    assert.equal(await page.locator('#storage-one').getByText(/Schreibrechte jetzt/).count(),0);
+    await page.locator('#storage-one').getByText(/NVR-Clips: 100/).waitFor({timeout:5000});
     failed = true;
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await page.getByText('Speicherstatus derzeit nicht aktuell. Vorherige Daten bleiben sichtbar; erneut prüfen.', { exact: true }).waitFor();
