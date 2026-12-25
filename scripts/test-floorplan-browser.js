@@ -40,6 +40,7 @@ async function main() {
     await page.getByRole('alert').waitFor();
     await upload(50 * 1024 ** 2);
     await page.getByAltText('Grundriss').waitFor();
+    await page.getByText('Bearbeiten',{exact:true}).click();
     await page.locator('aside button').first().click();
     await page.locator('section > div').nth(1).click();
     await page.reload();
@@ -49,6 +50,12 @@ async function main() {
     await page.reload();
     await page.getByText(/Plan laden/).waitFor();
     assert.equal(await page.getByAltText('Grundriss').count(), 0);
+    const stream = page.waitForRequest('**/api/stream/prepare');
+    await page.locator('section button[aria-label="Garage"]').click();
+    assert.deepEqual((await stream).postDataJSON(), {cameraId:'one',quality:'sub'});
+    await page.getByRole('dialog').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByText('Bearbeiten',{exact:true}).click();
     await page.locator('section button[aria-label="Garage"]').click();
     await page.getByText('Pin entfernen').click();
     assert.equal(await page.locator('section button[aria-label="Garage"]').count(), 0);
