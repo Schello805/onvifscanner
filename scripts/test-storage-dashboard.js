@@ -77,6 +77,14 @@ async function main() {
     assert.match(metadataResult[0].error, /Metadaten/);
     prisma.motionRecording.updateMany = updateMetadata;
     const recentStat = await fs.stat(recent);
+    const gib = 1024 ** 3;
+    const policy = {maxDays:14, minFreeSpaceGb:50};
+    const history = [1, 24, 72].map(hours => ({mtimeMs: time - hours * 3600000, size:gib}));
+    assert.equal(retentionPlan(history, policy, 50*gib, time).length, 0);
+    assert.equal(retentionPlan(history, policy, 20*gib, time).length, 1);
+    assert.equal(retentionPlan(history, policy, 18*gib, time).length, 2);
+    assert.equal(retentionPlan(history, policy, 0, time).length, 3);
+    assert.equal(retentionPlan(history, {...policy,minFreeSpaceGb:0}, 0, time).length, 0);
     assert.equal(execute('retentionDelete', { path: root, device: (await fs.stat(root)).dev, candidates: [{ fullPath: recent, ino: recentStat.ino, size: recentStat.size, mtimeMs: recentStat.mtimeMs }] }).deletedFiles, 0);
     assert.equal(retentionPlan([{ mtimeMs: Date.now(), size: 5 }, { mtimeMs: 0, size: 5 }], { maxDays: 14 }, 0).length, 1);
     const outside = path.join(directory, 'outside.mp4'); await fs.writeFile(outside, 'outside'); await fs.utimes(outside, new Date(0), new Date(0));
@@ -123,6 +131,13 @@ async function main() {
     hasRecordings = false; reserveTarget._count.cameras = 1;
     await observer.check(reservePrisma); await observer.check(reservePrisma);
     assert.equal((await readStorageTelemetry(reserveDirectory)).targets.target.state, 'low');
+    await observer.stop();
+    await saveStorageAlert('target', true, reserveDirectory);
+    observer = createStorageObserver({directory:reserveDirectory, now:()=>time, io:async()=>({totalBytes:900*gib,freeBytes:4*gib}), notify:async(...args)=>{notifications.push(args);return true;}});
+    await observer.check(reservePrisma);
+    await observer.check(reservePrisma);
+    assert.equal(notifications.length,3);
+    assert.match(notifications[2][2], /KRITISCH/);
     const originalFetch = global.fetch;
     let published = null;
     global.fetch = async (url, options) => { published = { url, options }; return new Response('ok'); };

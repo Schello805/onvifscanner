@@ -110,7 +110,7 @@ export async function POST(req: Request) {
     const autoCreate = Boolean(body.autoCreate);
     const isDefault = Boolean(body.isDefault);
     const maxDays = Math.max(0, Number(body.maxDays) || 14);
-    const minFreeSpaceGb = Math.max(0, Number(body.minFreeSpaceGb) || 10);
+    const minFreeSpaceGb = Math.max(0, Number(body.minFreeSpaceGb ?? 50));
 
     if (!rawPath) {
       return NextResponse.json({ error: "Speicherpfad darf nicht leer sein." }, { status: 400 });

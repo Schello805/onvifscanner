@@ -127,7 +127,7 @@ export default function StorageManagementPage() {
   const [newAutoCreate, setNewAutoCreate] = useState(true);
   const [newIsDefault, setNewIsDefault] = useState(false);
   const [newMaxDays, setNewMaxDays] = useState(14);
-  const [newMinFreeGb, setNewMinFreeGb] = useState(10);
+  const [newMinFreeGb, setNewMinFreeGb] = useState(50);
   const [testingPath, setTestingPath] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
@@ -150,7 +150,7 @@ export default function StorageManagementPage() {
   const [smbPersist, setSmbPersist] = useState(true);
   const [smbIsDefault, setSmbIsDefault] = useState(false);
   const [smbMaxDays, setSmbMaxDays] = useState(14);
-  const [smbMinFreeGb, setSmbMinFreeGb] = useState(10);
+  const [smbMinFreeGb, setSmbMinFreeGb] = useState(50);
   const [mountingSmb, setMountingSmb] = useState(false);
 
   // Form State for NFS
@@ -161,7 +161,7 @@ export default function StorageManagementPage() {
   const [nfsPersist, setNfsPersist] = useState(true);
   const [nfsIsDefault, setNfsIsDefault] = useState(false);
   const [nfsMaxDays, setNfsMaxDays] = useState(14);
-  const [nfsMinFreeGb, setNfsMinFreeGb] = useState(10);
+  const [nfsMinFreeGb, setNfsMinFreeGb] = useState(50);
   const [mountingNfs, setMountingNfs] = useState(false);
 
   // Edit Modal State
@@ -640,7 +640,7 @@ export default function StorageManagementPage() {
                 Automatische Bereinigungs-Strategie & Notfall-Schutz
               </h2>
               <span className="rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                {autoCleanupEnabled === null ? 'Status unbekannt' : autoCleanupEnabled ? 'Aktiv (Prüfung alle 15 Min.)' : 'Automatische Bereinigung deaktiviert'}
+                {autoCleanupEnabled === null ? 'Status unbekannt' : autoCleanupEnabled ? 'Aktiv (Pufferprüfung jede Minute)' : 'Automatische Bereinigung deaktiviert'}
               </span>
             </div>
             <p className="text-xs text-slate-300 max-w-2xl">
@@ -676,7 +676,7 @@ export default function StorageManagementPage() {
               <span className="text-rose-400">🛡️</span> 2. Speicher-Puffer (Notfall)
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Fällt der freie Speicher unter den Puffer (z.B. 10 GB), werden sukzessive die ältesten Segmente gelöscht.
+              Pufferprüfung jede Minute. Unter 20 GB können auch Clips unter 48 Stunden gelöscht werden, sofern der Puffer unterschritten ist.
             </p>
           </div>
 
@@ -1683,7 +1683,7 @@ export default function StorageManagementPage() {
                 </div>
 
                 <p className="text-[11px] text-slate-400 leading-relaxed border-t border-slate-800/60 pt-2">
-                  Bei aktiver Automatik wird alle 15 Minuten geprüft. {editingTarget.maxDays ? `Altersgrenze: ${editingTarget.maxDays} Tage.` : "Keine Altersgrenze."} {editingTarget.minFreeSpaceGb ? `Unter ${editingTarget.minFreeSpaceGb} GB freiem Platz löscht die Pufferregel nur Clips, die älter als 48 Stunden sind.` : "Pufferregel aus."}
+                  Pufferprüfung jede Minute, Altersprüfung alle 15 Minuten. {editingTarget.maxDays ? `Altersgrenze: ${editingTarget.maxDays} Tage.` : "Keine Altersgrenze."} {editingTarget.minFreeSpaceGb ? `Unter ${editingTarget.minFreeSpaceGb} GB freiem Platz werden die ältesten Clips gelöscht. Unter ${Math.min(20, editingTarget.minFreeSpaceGb)} GB auch Clips unter 48 Stunden. Die letzten 5 Minuten bleiben geschützt.` : "Pufferregel aus."}
                 </p>
               </div>
 

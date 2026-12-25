@@ -20,7 +20,7 @@ export async function POST(req: Request) {
       name,
       isDefault = false,
       maxDays = 14,
-      minFreeSpaceGb = 10,
+      minFreeSpaceGb = 50,
     } = body;
 
     if (!type || !["cifs", "nfs"].includes(type)) {
@@ -67,7 +67,7 @@ export async function POST(req: Request) {
         isDefault: Boolean(isDefault),
         enabled: true,
         maxDays: Number(maxDays) || 14,
-        minFreeSpaceGb: Number(minFreeSpaceGb) || 10,
+        minFreeSpaceGb: Math.max(0, Number(minFreeSpaceGb ?? 50)),
       },
     });
 

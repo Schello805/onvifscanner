@@ -1099,6 +1099,8 @@ async function syncMediaMtxPaths(cameras) {
 }
 
 let retentionRunning = false;
+let nextAgeCheck = 0;
+const blockedReserve = new Map();
 async function runRetentionJob() {
   if (retentionRunning) return;
   retentionRunning = true;
@@ -1106,10 +1108,23 @@ async function runRetentionJob() {
     const settings = await prisma.settings.findUnique({ where: { id: 'default' } });
     if (settings?.autoCleanup === false) return;
     const targets = await prisma.storageTarget.findMany({ where: { enabled: true } });
+    const reserveOnly = Date.now() < nextAgeCheck;
+    if (!reserveOnly) nextAgeCheck = Date.now() + 15 * 60000;
     const results = [];
     for (const target of targets) {
       try {
-        const result = await runStorageIO('retention', { path: target.path, maxDays: target.maxDays, minFreeSpaceGb: target.minFreeSpaceGb });
+        const blocked = blockedReserve.get(target.path);
+        if (blocked !== undefined) {
+          const disk = await runStorageIO('probeRead', {path: target.path});
+          if (disk.freeBytes <= blocked) throw new Error('Bereinigung pausiert: kein Platzgewinn. Snapshots und Speicherpool prüfen.');
+          blockedReserve.delete(target.path);
+        }
+        const result = await runStorageIO('retention', { path: target.path, maxDays: target.maxDays, minFreeSpaceGb: target.minFreeSpaceGb, reserveOnly });
+        if (result.skipped) continue;
+        if (result.deletedFiles && !result.freedBytes) {
+          blockedReserve.set(target.path, result.freeAfter);
+          console.warn('[Storage] Kein Platzgewinn, Bereinigung pausiert:', target.name);
+        }
         if (result.deletedPaths.length) await prisma.motionRecording.updateMany({ where: { filePath: { in: result.deletedPaths } }, data: { status: 'deleted', filePath: null } });
         results.push({ targetId: target.id, name: target.name, deletedFiles: result.deletedFiles, freedBytes: result.freedBytes });
       } catch (error) {
@@ -1117,6 +1132,7 @@ async function runRetentionJob() {
         console.warn('[Storage] Bereinigung übersprungen:', target.name, error.message);
       }
     }
+    if (!results.length) return;
     const status = { lastRun: new Date().toISOString(), totalDeletedFiles: results.reduce((sum, item) => sum + item.deletedFiles, 0), totalFreedBytes: results.reduce((sum, item) => sum + item.freedBytes, 0), results };
     await require('node:fs/promises').writeFile(require('node:path').join(process.cwd(), 'data', 'retention_status.json'), JSON.stringify(status), 'utf8').catch(() => undefined);
   } catch (error) { console.warn('[Storage] Bereinigung fehlgeschlagen:', error.message); }
@@ -1155,8 +1171,7 @@ function startMonitor() {
     console.log('Motion detection disabled.');
   }
 
-  // Run storage retention cleanup every 15 minutes
-  monitorTimers.push(setInterval(() => void runRetentionJob(), 15 * 60 * 1000));
+  monitorTimers.push(setInterval(() => void runRetentionJob(), 60000));
   monitorTimers.push(setTimeout(() => void runRetentionJob(), 30_000));
   
   if (autoDiscoveryEnabled) {

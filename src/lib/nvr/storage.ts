@@ -65,7 +65,7 @@ export async function ensureDefaultStorageTarget() {
             isDefault: true,
             enabled: true,
             maxDays: 14,
-            minFreeSpaceGb: 10,
+            minFreeSpaceGb: 50,
           },
         });
       }

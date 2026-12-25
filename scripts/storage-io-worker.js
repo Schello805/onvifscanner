@@ -118,7 +118,8 @@ function retentionPlan(files, args, freeBytes, now = Date.now()) {
   for (const file of [...files].sort((first, second) => first.mtimeMs - second.mtimeMs)) {
     if (now - file.mtimeMs < 5 * 60000) continue;
     const expired = args.maxDays > 0 && now - file.mtimeMs > args.maxDays * 86400000;
-    const emergency = args.minFreeSpaceGb > 0 && free < args.minFreeSpaceGb * 1024 ** 3 && now - file.mtimeMs > 48 * 3600000;
+    const emergency = args.minFreeSpaceGb > 0 && free < args.minFreeSpaceGb * 1024 ** 3 &&
+      (now - file.mtimeMs > 48 * 3600000 || free < 20 * 1024 ** 3);
     if (!expired && !emergency) continue;
     selected.push({ ...file, reason: expired ? 'age' : 'reserve' });
     free += file.size;
@@ -256,14 +257,21 @@ function execute(operation, args) {
         unlinkFile(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size;
       } catch {}
     }
-    return { deletedPaths, deletedFiles: deletedPaths.length, freedBytes, skippedFiles: args.candidates.length - deletedPaths.length };
+    const after = probe(target, false, disk.mount);
+    return { deletedPaths, deletedFiles: deletedPaths.length, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes), skippedFiles: args.candidates.length - deletedPaths.length };
   }
   if (operation === 'retention') {
+    if (args.reserveOnly && disk.freeBytes >= args.minFreeSpaceGb * 1024 ** 3) return {deletedFiles:0, deletedPaths:[], freedBytes:0, skipped:true};
     const files = retentionPlan(inventory(target, { recursive: true }), args, disk.freeBytes);
     const deletedPaths = [];
     let freedBytes = 0;
     for (const file of files) {
-      try { unlinkFile(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size; } catch {}
+      if (deletedPaths.length >= 200 || freedBytes >= 1024 ** 3) break;
+      try {
+        const stat = fs.lstatSync(file.fullPath);
+        if (!stat.isFile() || stat.size !== file.size || stat.mtimeMs !== file.mtimeMs || String(stat.dev) !== disk.volumeId) continue;
+        unlinkFile(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size;
+      } catch {}
     }
     const clean = (directory, depth = 0) => {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -271,8 +279,9 @@ function execute(operation, args) {
       }
       if (depth > 1 && fs.readdirSync(directory).length === 0) fs.rmdirSync(directory);
     };
-    try { clean(target); } catch {}
-    return { deletedPaths, deletedFiles: deletedPaths.length, freedBytes };
+    if (deletedPaths.length) { try { clean(target); } catch {} }
+    const after = probe(target, false, disk.mount);
+    return { deletedPaths, deletedFiles: deletedPaths.length, freeAfter: after.freeBytes, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes) };
   }
   throw new Error(`Unbekannter Speicherauftrag: ${operation}`);
 }

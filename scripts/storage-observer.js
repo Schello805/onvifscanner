@@ -52,15 +52,16 @@ function createStorageObserver({ io = runStorageIO, notify = sendStorageNotifica
           disk = await io('probe', { path: target.path, ...(!knownRecordingTarget ? { checkRecordings: true } : {}) });
           const percent = disk.totalBytes > 0 ? (1 - disk.freeBytes / disk.totalBytes) * 100 : null;
           if ((storageReserveApplies(target, disk.hasRecordings) && disk.freeBytes < target.minFreeSpaceGb * 1024 ** 3) || percent >= 85) state = 'low';
-        } catch (error) { state = error.code === 'STORAGE_BUSY' ? 'unknown' : error.code === 'ENOSPC' ? 'low' : ['EACCES', 'EROFS'].includes(error.code) ? 'unwritable' : 'offline'; }
+          if (disk.freeBytes < 5 * 1024 ** 3 && disk.totalBytes >= 5 * 1024 ** 3 && storageReserveApplies(target, disk.hasRecordings)) state = 'critical';
+        } catch (error) { state = error.code === 'STORAGE_BUSY' ? 'unknown' : error.code === 'ENOSPC' ? 'critical' : ['EACCES', 'EROFS'].includes(error.code) ? 'unwritable' : 'offline'; }
         if (stopped) break;
         const streak = old.observed === state && Number.isInteger(old.streak) ? Math.min(2, Math.max(0, old.streak)) + 1 : 1;
-        const stable = state !== 'unknown' && streak >= 2 ? state : ['healthy', 'low', 'offline', 'unwritable'].includes(old.state) ? old.state : 'unknown';
+        const stable = state === 'critical' ? state : state !== 'unknown' && streak >= 2 ? state : ['healthy', 'critical', 'low', 'offline', 'unwritable'].includes(old.state) ? old.state : 'unknown';
         const history = Array.isArray(old.history) ? old.history.filter(point => point && Number.isFinite(point.timestamp) && point.timestamp >= now() - 86400000 && point.timestamp <= now() && (point.usedPercent === null || Number.isFinite(point.usedPercent) && point.usedPercent >= 0 && point.usedPercent <= 100)) : [];
-        const item = { lastNotified: ['healthy', 'low', 'offline', 'unwritable'].includes(old.lastNotified) ? old.lastNotified : 'healthy', lastAttempt: Number.isFinite(old.lastAttempt) && old.lastAttempt <= now() ? old.lastAttempt : 0, checkedAt: now(), observed: state, state: stable, streak, history: [...history, { timestamp: now(), usedPercent: disk?.totalBytes ? Math.round((1 - disk.freeBytes / disk.totalBytes) * 1000) / 10 : null }].slice(-1441) };
-        if (alerts[target.id] === true && stable !== 'unknown' && stable !== item.lastNotified && now() - (item.lastAttempt || 0) >= 300000) {
+        const item = { lastNotified: ['healthy', 'critical', 'low', 'offline', 'unwritable'].includes(old.lastNotified) ? old.lastNotified : 'healthy', lastAttempt: Number.isFinite(old.lastAttempt) && old.lastAttempt <= now() ? old.lastAttempt : 0, checkedAt: now(), observed: state, state: stable, streak, history: [...history, { timestamp: now(), usedPercent: disk?.totalBytes ? Math.round((1 - disk.freeBytes / disk.totalBytes) * 1000) / 10 : null }].slice(-1441) };
+        if (alerts[target.id] === true && stable !== 'unknown' && stable !== item.lastNotified && ((stable === 'critical' && old.observed !== 'critical') || now() - (item.lastAttempt || 0) >= 300000)) {
           item.lastAttempt = now();
-          const messages = { healthy: 'Speicher ist wieder erreichbar und beschreibbar.', low: 'Wenig freier Speicher: Puffer unterschritten oder Belegung mindestens 85%.', offline: 'Speicher nicht erreichbar oder nicht eingehängt.', unwritable: 'Speicher nicht beschreibbar. Schreibrechte oder schreibgeschütztes Laufwerk prüfen.' };
+          const messages = { critical: 'KRITISCH: Unter 5 GB frei oder Speicher voll. Aufnahmen gefährdet. Speicher und Snapshots prüfen.', healthy: 'Speicher ist wieder erreichbar und beschreibbar.', low: 'Wenig freier Speicher: Puffer unterschritten oder Belegung mindestens 85%.', offline: 'Speicher nicht erreichbar oder nicht eingehängt.', unwritable: 'Speicher nicht beschreibbar. Schreibrechte oder schreibgeschütztes Laufwerk prüfen.' };
           try { if (await notify(prisma, target.name, messages[stable], stable === 'healthy')) item.lastNotified = stable; } catch {}
         }
         next[target.id] = item;

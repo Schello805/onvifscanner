@@ -4,6 +4,10 @@
 
 # ONVIFscanner NVR
 
+## 0.33.0 – Speicherreserve
+
+Neue Aufnahmeziele starten mit 50 GB Puffer. Bestehende Werte bleiben erhalten: unter Speicher → Speicherziel anpassen auf 50 GB setzen. Bei aktivierter Automatik wird jede Minute der verfügbare Platz geprüft, die Altersregel separat alle 15 Minuten. Bei unterschrittenem Puffer werden zuerst Aufnahmen über 48 Stunden, unter 20 GB auch jüngere gelöscht (mindestens fünf Minuten seit letzter Änderung). Pro Durchlauf bis 200 Clips oder bis 1 GiB erreicht ist. Ohne messbaren Platzgewinn pausiert der laufende Wächter für das Ziel, bis wieder mehr Platz verfügbar ist oder der Dienst neu startet. Kritische ntfy-Warnungen unter 5 GB oder bei ENOSPC benötigen aktivierte Speicherwarnungen. ZFS-Snapshots werden nicht verändert.
+
 ## Neu in 0.32.0: Grundriss, Kameravergleich und Wiedergabe
 
 - **Grundriss → Plan**: JPG, PNG oder WebP ab Version 0.32.1 bis 50 MB laden, Kamera wählen und Position antippen. Das Originalbild bleibt lokal im jeweiligen Browser (IndexedDB). Status alle fünf Sekunden bei geöffneter Ansicht, Bewegungen der letzten Minute hervorgehoben.
