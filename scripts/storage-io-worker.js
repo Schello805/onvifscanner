@@ -42,6 +42,10 @@ function probe(target, write = false, expectedMount) {
   if (write) {
     const temporary = path.join(target, `.onvif_probe_${randomUUID()}`);
     try { fs.writeFileSync(temporary, 'probe', { flag: 'wx' }); }
+    catch (error) {
+      if (error.code === 'ENOSPC') error.message = 'Speicher voll (ENOSPC): Kein Platz für neue Dateien. Freien Speicher und Inodes prüfen, dann Bereinigungsvorschau öffnen.';
+      throw error;
+    }
     finally { try { fs.unlinkSync(temporary); } catch {} }
   }
   const stat = fs.statfsSync(target);
@@ -189,7 +193,8 @@ function execute(operation, args) {
     created = !fs.existsSync(target);
     fs.mkdirSync(target, { recursive: true });
   }
-  const disk = probe(target, operation === 'test' || operation === 'probe' || operation === 'stats' || operation === 'retention', args.expectedMount);
+  const disk = probe(target, operation === 'test' || operation === 'probe' || operation === 'stats', args.expectedMount);
+  if (operation === 'retention' || operation === 'retentionDelete') fs.accessSync(target, fs.constants.W_OK);
   if (operation === 'probe' || operation === 'probeRead' || operation === 'test') return { ...disk, created, ...(args.checkRecordings ? { hasRecordings: recordingPresence(target) } : {}) };
   if (operation === 'inventory') return { ...disk, files: inventory(target, args) };
   if (operation === 'recordingHealth') {

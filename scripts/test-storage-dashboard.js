@@ -24,6 +24,18 @@ async function main() {
     const recent = path.join(root, 'camera', '2026-01-01_10-00-00.mp4');
     await fs.writeFile(old, 'old'); await fs.utimes(old, new Date(0), new Date(0));
     await fs.writeFile(recent, 'recent');
+    const syncFs = require('node:fs');
+    const write = syncFs.writeFileSync;
+    try {
+      syncFs.writeFileSync = () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); };
+      assert.throws(() => execute('probe', {path: root}), /Speicher voll/);
+      assert.equal(execute('probeRead', {path: root}).totalBytes > 0, true);
+      const full = path.join(directory, 'full');
+      await fs.mkdir(full);
+      await fs.copyFile(old, path.join(full, 'old.mp4'));
+      await fs.utimes(path.join(full, 'old.mp4'), new Date(0), new Date(0));
+      assert.equal(execute('retention', {path: full, maxDays: 14}).deletedFiles, 1);
+    } finally { syncFs.writeFileSync = write; }
     assert.equal(execute('probe', { path: root, checkRecordings: true }).hasRecordings, true);
     const target = { id: 'target', name: 'Local', path: root, enabled: true, maxDays: 14, minFreeSpaceGb: 0 };
     const prisma = { storageTarget: { findMany: async () => target.enabled ? [target] : [], findUnique: async () => target }, motionRecording: { updateMany: async () => {} }, settings: { findUnique: async () => ({ ntfyTopic: 'test', ntfyServer: 'https://notify.example' }) } };

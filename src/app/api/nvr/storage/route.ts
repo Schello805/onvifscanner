@@ -205,7 +205,8 @@ export async function PATCH(req: Request) {
         );
       }
       const autoCreate = body.autoCreate !== false;
-      const test = await testStoragePath(resolvedPath, autoCreate);
+      const needsTest = resolvedPath !== target.path || (!target.enabled && body.enabled === true) || (!target.isDefault && body.isDefault === true);
+      const test = needsTest ? await testStoragePath(resolvedPath, autoCreate) : { ok: true, error: undefined };
       if (!test.ok) {
         return NextResponse.json(
           {

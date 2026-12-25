@@ -40,7 +40,7 @@ export function storageIssues(targets: StorageInsightTarget[]) {
     const reasons: string[] = [];
     if (!target.stats.isOnline) reasons.push('Speicher nicht erreichbar oder nicht eingehängt. Verbindung und Mount prüfen.');
     else {
-      if (!target.stats.writable) reasons.push('Keine Schreibrechte. Berechtigungen oder Schreibschutz prüfen.');
+      if (!target.stats.writable) reasons.push('error' in target.stats && typeof target.stats.error === 'string' ? target.stats.error : 'Keine Schreibrechte. Berechtigungen oder Schreibschutz prüfen.');
       if (target.stats.usagePercent >= 85) reasons.push(`Belegung ${target.stats.usagePercent}%: Die Warnschwelle von 85% ist erreicht.`);
       if (storageReserveApplies(target) && target.stats.freeBytes < target.minFreeSpaceGb * 1024 ** 3) reasons.push(`${storageBytes(target.stats.freeBytes)} frei – weniger als der eingestellte Puffer von ${storageBytes(target.minFreeSpaceGb * 1024 ** 3)}. Platz schaffen oder den Puffer in den Speicher-Einstellungen prüfen.`);
     }

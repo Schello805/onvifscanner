@@ -1683,7 +1683,7 @@ export default function StorageManagementPage() {
                 </div>
 
                 <p className="text-[11px] text-slate-400 leading-relaxed border-t border-slate-800/60 pt-2">
-                  ℹ️ Der automatische Hintergrund-Wächter prüft alle 15 Minuten. Veraltete Aufnahmen (&gt; {editingTarget.maxDays || 14} Tage) werden gelöscht. Bei weniger als {editingTarget.minFreeSpaceGb || 10} GB freiem Speicher werden sukzessive die ältesten Clips gelöscht, um eine volle Festplatte zu verhindern.
+                  Bei aktiver Automatik wird alle 15 Minuten geprüft. {editingTarget.maxDays ? `Altersgrenze: ${editingTarget.maxDays} Tage.` : "Keine Altersgrenze."} {editingTarget.minFreeSpaceGb ? `Unter ${editingTarget.minFreeSpaceGb} GB freiem Platz löscht die Pufferregel nur Clips, die älter als 48 Stunden sind.` : "Pufferregel aus."}
                 </p>
               </div>
 
