@@ -27,9 +27,28 @@ async function main() {
       return route.fulfill({ contentType: 'text/html', body: '<style>section>div:nth-child(2){height:300px}</style><div id="app"></div><script src="/app.js"></script>' });
     });
     await page.goto('http://plan.test/');
+    await page.getByText(/Plan laden/).waitFor();
+    const upload = size => page.locator('input[type=file]').evaluate(async (input, bytes) => {
+      const canvas = document.createElement('canvas');
+      const png = await new Promise(resolve => canvas.toBlob(resolve));
+      const files = new DataTransfer();
+      files.items.add(new File([png, new Uint8Array(bytes - png.size)], 'plan.png', {type:'image/png'}));
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', {bubbles:true}));
+    }, size);
+    await upload(50 * 1024 ** 2 + 1);
+    await page.getByRole('alert').waitFor();
+    await upload(50 * 1024 ** 2);
+    await page.getByAltText('Grundriss').waitFor();
     await page.locator('aside button').first().click();
     await page.locator('section > div').nth(1).click();
     await page.reload();
+    await page.getByAltText('Grundriss').waitFor();
+    await page.getByText('Bild entfernen').click();
+    await page.getByAltText('Grundriss').waitFor({state:'detached'});
+    await page.reload();
+    await page.getByText(/Plan laden/).waitFor();
+    assert.equal(await page.getByAltText('Grundriss').count(), 0);
     await page.locator('section button[aria-label="Garage"]').click();
     await page.getByText('Pin entfernen').click();
     assert.equal(await page.locator('section button[aria-label="Garage"]').count(), 0);

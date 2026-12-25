@@ -14,6 +14,24 @@ type Usage = { cameraId: string; bytes: number; last24hBytes: number };
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-700 px-3 text-sm hover:border-cyan-400";
 const active = " bg-cyan-400/15 text-cyan-200 border-cyan-400/60";
 const storageKey = "nvr.plan.v1";
+function planImage(file?: File | null) {
+  return new Promise<Blob | undefined>((resolve, reject) => {
+    const request = indexedDB.open("nvr.floorplan", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("images");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      const transaction = database.transaction("images", file === undefined ? "readonly" : "readwrite");
+      const store = transaction.objectStore("images");
+      const read = file === undefined ? store.get("plan") : undefined;
+      if (file === null) store.delete("plan");
+      else if (file) store.put(file, "plan");
+      transaction.oncomplete = () => resolve(read?.result);
+      transaction.onabort = () => reject(transaction.error);
+      database.close();
+    };
+  });
+}
 const time = (stamp: string) => new Date(stamp).toLocaleTimeString("de-DE");
 function playback(camera: Camera, stamp?: string) {
   const params = new URLSearchParams({ cameraId: camera.id });
@@ -37,6 +55,11 @@ export default function FloorPlan() {
   const [sort, setSort] = useState("events");
   const [now, setNow] = useState(Date.now);
   const board = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState(true);
+  useEffect(() => {
+    const image = plan.image;
+    return () => { if (image.startsWith("blob:")) URL.revokeObjectURL(image); };
+  }, [plan.image]);
 
   useEffect(() => {
     try {
@@ -44,6 +67,13 @@ export default function FloorPlan() {
       if (saved) setPlan(JSON.parse(saved));
       setFlags(JSON.parse(localStorage.getItem("nvr.false") || "[]"));
     } catch { setError("Lokale Einstellungen nicht lesbar."); }
+    let active = true;
+    planImage().then(blob => {
+      if (!active || !blob) return;
+      const image = URL.createObjectURL(blob);
+      setPlan(previous => ({...previous, image}));
+    }).catch(() => setError("Lokales Grundrissbild nicht lesbar.")).finally(() => setBusy(false));
+    return () => { active = false; };
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -70,22 +100,28 @@ export default function FloorPlan() {
   }, [stats]);
 
   function save(next: Plan) {
-    try { localStorage.setItem(storageKey, JSON.stringify(next)); setPlan(next); setError(""); }
+    try { localStorage.setItem(storageKey, JSON.stringify({...next, image: next.image.startsWith("blob:") ? "" : next.image})); setPlan(next); setError(""); }
     catch { setError("Speichern fehlgeschlagen. Bitte ein kleineres Bild verwenden oder Browserspeicher prüfen."); }
   }
-  function upload(file?: File) {
-    if (!file) return;
-    if (!["image/jpeg","image/png","image/webp"].includes(file.type) || file.size > 2000000) {
-      setError("Bitte JPG, PNG oder WebP bis 2 MB auswählen."); return;
+  async function upload(file: File | null) {
+    if (busy) return;
+    if (file && (!["image/jpeg","image/png","image/webp"].includes(file.type) || file.size > 50 * 1024 ** 2)) {
+      setError("Bitte JPG, PNG oder WebP bis 50 MB auswählen."); return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const image = new Image();
-      image.onload = () => save({ ...plan, image: image.src });
-      image.onerror = () => setError("Bild nicht lesbar.");
-      image.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
+    setBusy(true);
+    const url = file ? URL.createObjectURL(file) : "";
+    try {
+      if (file) {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+      }
+      await planImage(file);
+      save({...plan, image: url});
+    } catch {
+      if (url) URL.revokeObjectURL(url);
+      setError("Bild konnte nicht geladen oder gespeichert werden. Bildformat und freien Browserspeicher prüfen.");
+    } finally { setBusy(false); }
   }
   const moving = (camera: Camera) => camera.last && now - Date.parse(camera.last) < 60000 && !stale;
   const current = rows.find(camera => camera.id === selected);
@@ -110,12 +146,12 @@ export default function FloorPlan() {
     {!stats ? <div className="grid items-start gap-4 lg:grid-cols-[1fr_290px]">
       <section className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-          <label className={button + " cursor-pointer focus-within:ring"}><Upload size={16}/> Plan laden<input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onChange={event => upload(event.target.files?.[0])}/></label>
-          {plan.image && <button className={button} onClick={() => save({...plan,image:""})}>Bild entfernen</button>}
+          <label className={button + " cursor-pointer focus-within:ring"}><Upload size={16}/> {busy ? "Bitte warten …" : "Plan laden · bis 50 MB"}<input disabled={busy} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = "";}}/></label>
+          {plan.image && <button disabled={busy} className={button} onClick={() => upload(null)}>Bild entfernen</button>}
           <span className="text-emerald-300">● Online</span><span className="text-rose-300">● Offline</span><span className="text-amber-300">● Bewegung · 60 s</span>
         </div>
         <div ref={board} onClick={event => {
-          if (!current || !board.current) return;
+          if (busy || !current || !board.current) return;
           const rect = board.current.getBoundingClientRect();
           save({...plan,pins:{...plan.pins,[current.id]:{x:100*(event.clientX-rect.left)/rect.width,y:100*(event.clientY-rect.top)/rect.height}}});
         }} className={"relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 " + (plan.image ? "" : "aspect-[4/3] ") + (current ? " cursor-crosshair" : "")}
