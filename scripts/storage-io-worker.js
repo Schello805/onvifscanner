@@ -266,12 +266,17 @@ function execute(operation, args) {
     const deletedPaths = [];
     let freedBytes = 0;
     for (const file of files) {
-      if (deletedPaths.length >= 200 || freedBytes >= 1024 ** 3) break;
+      if (deletedPaths.length >= (args.retry ? 1 : 200) || freedBytes >= 1024 ** 3) break;
       try {
         const stat = fs.lstatSync(file.fullPath);
         if (!stat.isFile() || stat.size !== file.size || stat.mtimeMs !== file.mtimeMs || String(stat.dev) !== disk.volumeId) continue;
         unlinkFile(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size;
-      } catch {}
+      } catch (error) {
+        if (error.code !== 'ENOENT') {
+          if (!deletedPaths.length) throw error;
+          break;
+        }
+      }
     }
     const clean = (directory, depth = 0) => {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -280,8 +285,17 @@ function execute(operation, args) {
       if (depth > 1 && fs.readdirSync(directory).length === 0) fs.rmdirSync(directory);
     };
     if (deletedPaths.length) { try { clean(target); } catch {} }
-    const after = probe(target, false, disk.mount);
-    return { deletedPaths, deletedFiles: deletedPaths.length, freeAfter: after.freeBytes, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes) };
+    let after = probe(target, false, disk.mount);
+    if (deletedPaths.length && after.freeBytes <= disk.freeBytes && require.main === module) {
+      const wait = new Int32Array(new SharedArrayBuffer(4));
+      for (let attempt = 0; attempt < 3 && after.freeBytes <= disk.freeBytes; attempt++) {
+        Atomics.wait(wait, 0, 0, 2000);
+        after = probe(target, false, disk.mount);
+      }
+    }
+    const error = !deletedPaths.length && disk.freeBytes < args.minFreeSpaceGb * 1024 ** 3 && (args.assigned || files.length || recordingPresence(target))
+      ? 'Puffer unterschritten, aber keine löschbaren Clips gefunden. Pfad, Alter und Schreibzugriff prüfen.' : undefined;
+    return { deletedPaths, deletedFiles: deletedPaths.length, freeAfter: after.freeBytes, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes), error };
   }
   throw new Error(`Unbekannter Speicherauftrag: ${operation}`);
 }

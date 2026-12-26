@@ -79,6 +79,27 @@ async function main() {
     prisma.motionRecording.updateMany = updateMetadata;
     const recentStat = await fs.stat(recent);
     const gib = 1024 ** 3;
+    let clock = 0;
+    let available = 0;
+    const retries = [];
+    const guarded = require('./storage-guard').createStorageGuard(async (operation, args) => {
+      if (operation === 'probeRead') return {freeBytes:available};
+      retries.push(args.retry);
+      return {deletedFiles:1, freedBytes:available, freeAfter:available};
+    }, () => clock);
+    const limited = {...target, minFreeSpaceGb:50};
+    await guarded(limited, true);
+    clock += 60000;
+    await assert.rejects(guarded(limited, true), /Platzgewinn/);
+    clock += 4 * 60000;
+    await guarded(limited, true);
+    clock += 15 * 60000;
+    await guarded(limited, true);
+    clock += 3600000;
+    await assert.rejects(guarded(limited, true), /Drei Löschversuche/);
+    available = gib;
+    await guarded(limited, true);
+    assert.deepEqual(retries, [false,true,true,false]);
     const policy = {maxDays:14, minFreeSpaceGb:50};
     const history = [1, 24, 72].map(hours => ({mtimeMs: time - hours * 3600000, size:gib}));
     assert.equal(retentionPlan(history, policy, 50*gib, time).length, 0);

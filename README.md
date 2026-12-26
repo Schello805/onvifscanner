@@ -4,6 +4,10 @@
 
 # ONVIFscanner NVR
 
+## 0.33.2 – Ringspeicher
+
+Der Aufnahmeprozess prüft verzögerte Freigaben nach. Ohne Platzgewinn folgen nach 5 und weiteren 15 Minuten maximal zwei Versuche mit jeweils einem zulässigen Clip. Danach wird weiterhin nachgemessen, aber bis zu einem Platzgewinn oder Dienstneustart nicht weiter gelöscht. Fehler des letzten Durchlaufs stehen auf der Speicherkarte.
+
 ## 0.33.0 – Speicherreserve
 
 Neue Aufnahmeziele starten mit 50 GB Puffer. Bestehende Werte bleiben erhalten: unter Speicher → Speicherziel anpassen auf 50 GB setzen. Bei aktivierter Automatik wird jede Minute der verfügbare Platz geprüft, die Altersregel separat alle 15 Minuten. Bei unterschrittenem Puffer werden zuerst Aufnahmen über 48 Stunden, unter 20 GB auch jüngere gelöscht (mindestens fünf Minuten seit letzter Änderung). Pro Durchlauf bis 200 Clips oder bis 1 GiB erreicht ist. Ohne messbaren Platzgewinn pausiert der laufende Wächter für das Ziel, bis wieder mehr Platz verfügbar ist oder der Dienst neu startet. Kritische ntfy-Warnungen unter 5 GB oder bei ENOSPC benötigen aktivierte Speicherwarnungen. ZFS-Snapshots werden nicht verändert.

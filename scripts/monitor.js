@@ -1100,33 +1100,24 @@ async function syncMediaMtxPaths(cameras) {
 
 let retentionRunning = false;
 let nextAgeCheck = 0;
-const blockedReserve = new Map();
+const guardedCleanup = require('./storage-guard').createStorageGuard(runStorageIO);
 async function runRetentionJob() {
   if (retentionRunning) return;
   retentionRunning = true;
   try {
     const settings = await prisma.settings.findUnique({ where: { id: 'default' } });
     if (settings?.autoCleanup === false) return;
-    const targets = await prisma.storageTarget.findMany({ where: { enabled: true } });
+    const targets = await prisma.storageTarget.findMany({ where: { enabled: true }, include: { _count: { select: { cameras: true } } } });
     const reserveOnly = Date.now() < nextAgeCheck;
     if (!reserveOnly) nextAgeCheck = Date.now() + 15 * 60000;
     const results = [];
     for (const target of targets) {
       try {
-        const blocked = blockedReserve.get(target.path);
-        if (blocked !== undefined) {
-          const disk = await runStorageIO('probeRead', {path: target.path});
-          if (disk.freeBytes <= blocked) throw new Error('Bereinigung pausiert: kein Platzgewinn. Snapshots und Speicherpool prüfen.');
-          blockedReserve.delete(target.path);
-        }
-        const result = await runStorageIO('retention', { path: target.path, maxDays: target.maxDays, minFreeSpaceGb: target.minFreeSpaceGb, reserveOnly });
+        const result = await guardedCleanup(target, reserveOnly);
         if (result.skipped) continue;
-        if (result.deletedFiles && !result.freedBytes) {
-          blockedReserve.set(target.path, result.freeAfter);
-          console.warn('[Storage] Kein Platzgewinn, Bereinigung pausiert:', target.name);
-        }
+        if (result.error) console.warn('[Storage]', target.name, result.error);
         if (result.deletedPaths.length) await prisma.motionRecording.updateMany({ where: { filePath: { in: result.deletedPaths } }, data: { status: 'deleted', filePath: null } });
-        results.push({ targetId: target.id, name: target.name, deletedFiles: result.deletedFiles, freedBytes: result.freedBytes });
+        results.push({ targetId: target.id, name: target.name, deletedFiles: result.deletedFiles, freedBytes: result.freedBytes, error: result.error });
       } catch (error) {
         results.push({ targetId: target.id, name: target.name, deletedFiles: 0, freedBytes: 0, error: error.message });
         console.warn('[Storage] Bereinigung übersprungen:', target.name, error.message);

@@ -225,11 +225,11 @@ export default function StorageManagementPage() {
   }, [fetchTargets, fetchDiscoveredVolumes, fetchRetentionStatus]);
 
   useEffect(() => {
-    const refresh = () => { if (!document.hidden) void fetchTargets(); };
+    const refresh = () => { if (!document.hidden) { void fetchTargets(); void fetchRetentionStatus(); } };
     const timer = window.setInterval(refresh, 30000);
     document.addEventListener('visibilitychange', refresh);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); targetRequest.current?.abort(); };
-  }, [fetchTargets]);
+  }, [fetchTargets, fetchRetentionStatus]);
 
   const toggleAlerts = async (target: StorageTargetItem, enabled: boolean) => {
     setSavingAlerts(target.id);
@@ -746,6 +746,7 @@ export default function StorageManagementPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {targets.map((target) => {
             const stats = target.stats;
+            const cleanupError = retentionStatus?.results?.find(item => item.targetId === target.id)?.error;
             const full = stats.writeError === "ENOSPC" || (stats.isOnline && stats.totalBytes > 0 && stats.freeBytes === 0);
             const repairable = !full && stats.writeError === "EACCES";
             const percent = stats.usagePercent || 0;
@@ -888,6 +889,8 @@ export default function StorageManagementPage() {
                   </details>
 
                   {/* Missing write permission auto-fix button */}
+                  {cleanupError && <p role="alert" className="mb-3 rounded-lg border border-amber-700/50 bg-amber-950/40 p-3 text-xs text-amber-200">Letzte Bereinigung: {cleanupError}</p>}
+                  {target.enabled && target.reserveApplies && (!target.minFreeSpaceGb || autoCleanupEnabled === false) && <p className="mb-3 text-sm text-amber-300">Ringspeicher aus: {autoCleanupEnabled === false ? "Automatische Bereinigung in den Einstellungen aktivieren." : "Speicherpuffer für dieses Ziel einstellen."}</p>}
                   {full && <p role="alert" className="mb-3 rounded-lg border border-rose-800 bg-rose-950/40 p-3 text-xs text-rose-200">Kein Platz für neue Aufnahmen. Freien Speicher, Inodes und bei ZFS die Snapshots prüfen. Eine Rechteänderung schafft keinen Platz.</p>}
                   {stats.exists && !stats.writable && repairable && (
                     <div className="rounded-lg bg-amber-950/40 border border-amber-800/40 p-3 text-xs text-amber-300 mb-3 flex flex-col gap-2">
