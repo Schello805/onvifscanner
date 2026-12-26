@@ -4,6 +4,10 @@
 
 # ONVIFscanner NVR
 
+## 0.33.3 – Ringspeicher mit zwei Schwellen
+
+Bei 50 GB Puffer beginnt die Automatik unter 50 GB und arbeitet in begrenzten Minutenrunden bis mindestens 60 GB frei sind oder keine geeigneten Clips übrig bleiben. Die zusätzliche Reserve von 10 GB entfällt bei zu kleinen Laufwerken. Die Altersregel bleibt unabhängig. Der laufende Aufnahmeprozess merkt sich die Phase bis zum Neustart. Freier Platz wird im 24-Stunden-Verlauf und bei Löschungen vor/nach der Bereinigung im Journal protokolliert.
+
 ## 0.33.2 – Ringspeicher
 
 Der Aufnahmeprozess prüft verzögerte Freigaben nach. Ohne Platzgewinn folgen nach 5 und weiteren 15 Minuten maximal zwei Versuche mit jeweils einem zulässigen Clip. Danach wird weiterhin nachgemessen, aber bis zu einem Platzgewinn oder Dienstneustart nicht weiter gelöscht. Fehler des letzten Durchlaufs stehen auf der Speicherkarte.

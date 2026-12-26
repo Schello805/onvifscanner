@@ -681,7 +681,7 @@ export default function StorageManagementPage() {
               <span className="text-rose-400">🛡️</span> 2. Speicher-Puffer (Notfall)
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Pufferprüfung jede Minute. Unter 20 GB können auch Clips unter 48 Stunden gelöscht werden, sofern der Puffer unterschritten ist.
+              Pufferprüfung jede Minute. Unter dem eingestellten Puffer wird schrittweise bis 10 GB darüber bereinigt, sofern die Kapazität reicht. Unter 20 GB können bei unterschrittenem Puffer auch Clips unter 48 Stunden gelöscht werden.
             </p>
           </div>
 

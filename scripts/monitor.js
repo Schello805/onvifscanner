@@ -1115,6 +1115,7 @@ async function runRetentionJob() {
       try {
         const result = await guardedCleanup(target, reserveOnly);
         if (result.skipped) continue;
+        if (result.deletedFiles) console.log('[Storage]', target.name, result.deletedFiles, 'Clips gelöscht, frei (GiB):', (result.freeBefore / 1024 ** 3).toFixed(2), '→', (result.freeAfter / 1024 ** 3).toFixed(2), 'Pufferziel:', result.goalGb);
         if (result.error) console.warn('[Storage]', target.name, result.error);
         if (result.deletedPaths.length) await prisma.motionRecording.updateMany({ where: { filePath: { in: result.deletedPaths } }, data: { status: 'deleted', filePath: null } });
         results.push({ targetId: target.id, name: target.name, deletedFiles: result.deletedFiles, freedBytes: result.freedBytes, error: result.error });

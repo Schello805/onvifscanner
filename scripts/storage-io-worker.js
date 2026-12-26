@@ -112,14 +112,21 @@ function unlinkFile(filename) {
   }
 }
 
+function reserveGoal(args, disk) {
+  const start = args.minFreeSpaceGb || 0;
+  const capacity = disk.totalBytes / 1024 ** 3;
+  if (!start || capacity < start + 10) return start;
+  return args.continueReserve || disk.freeBytes < start * 1024 ** 3 ? start + 10 : start;
+}
+
 function retentionPlan(files, args, freeBytes, now = Date.now()) {
   const selected = [];
   let free = freeBytes;
   for (const file of [...files].sort((first, second) => first.mtimeMs - second.mtimeMs)) {
     if (now - file.mtimeMs < 5 * 60000) continue;
     const expired = args.maxDays > 0 && now - file.mtimeMs > args.maxDays * 86400000;
-    const emergency = args.minFreeSpaceGb > 0 && free < args.minFreeSpaceGb * 1024 ** 3 &&
-      (now - file.mtimeMs > 48 * 3600000 || free < 20 * 1024 ** 3);
+    const emergency = args.minFreeSpaceGb > 0 && free < (args.goalGb ?? args.minFreeSpaceGb) * 1024 ** 3 &&
+      (now - file.mtimeMs > 48 * 3600000 || free < Math.min(20, args.minFreeSpaceGb) * 1024 ** 3);
     if (!expired && !emergency) continue;
     selected.push({ ...file, reason: expired ? 'age' : 'reserve' });
     free += file.size;
@@ -261,8 +268,9 @@ function execute(operation, args) {
     return { deletedPaths, deletedFiles: deletedPaths.length, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes), skippedFiles: args.candidates.length - deletedPaths.length };
   }
   if (operation === 'retention') {
-    if (args.reserveOnly && disk.freeBytes >= args.minFreeSpaceGb * 1024 ** 3) return {deletedFiles:0, deletedPaths:[], freedBytes:0, skipped:true};
-    const files = retentionPlan(inventory(target, { recursive: true }), args, disk.freeBytes);
+    const goalGb = reserveGoal(args, disk);
+    if (args.reserveOnly && disk.freeBytes >= goalGb * 1024 ** 3) return {deletedFiles:0, deletedPaths:[], freedBytes:0, skipped:true};
+    const files = retentionPlan(inventory(target, { recursive: true }), {...args, goalGb}, disk.freeBytes);
     const deletedPaths = [];
     let freedBytes = 0;
     for (const file of files) {
@@ -295,7 +303,8 @@ function execute(operation, args) {
     }
     const error = !deletedPaths.length && disk.freeBytes < args.minFreeSpaceGb * 1024 ** 3 && (args.assigned || files.length || recordingPresence(target))
       ? 'Puffer unterschritten, aber keine löschbaren Clips gefunden. Pfad, Alter und Schreibzugriff prüfen.' : undefined;
-    return { deletedPaths, deletedFiles: deletedPaths.length, freeAfter: after.freeBytes, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes), error };
+    const continueReserve = goalGb > args.minFreeSpaceGb && after.freeBytes < goalGb * 1024 ** 3 && deletedPaths.length > 0;
+    return { deletedPaths, deletedFiles: deletedPaths.length, freeBefore: disk.freeBytes, freeAfter: after.freeBytes, goalGb, continueReserve, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes), error };
   }
   throw new Error(`Unbekannter Speicherauftrag: ${operation}`);
 }
@@ -322,4 +331,4 @@ if (require.main === module) {
   process.on('disconnect', () => process.exit());
 }
 
-module.exports = { execute, volumeFor, verifyMount, retentionPlan };
+module.exports = { execute, volumeFor, verifyMount, retentionPlan, reserveGoal };
