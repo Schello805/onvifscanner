@@ -4,6 +4,24 @@
 
 # ONVIFscanner NVR
 
+## Einblicke in die App
+
+Die Screenshots zeigen die Oberfläche mit Beispieldaten. Zum Vergrößern auf ein Bild klicken.
+
+| CPU- und RAM-Verlauf nach Aufgabe | Speicherziele, Belegung und Warnungen |
+| :--- | :--- |
+| [![Desktop: Ressourcenverlauf in den Einstellungen](docs/screenshots/settings-desktop.png)](docs/screenshots/settings-desktop.png) | [![Desktop: Speicherdashboard mit mehreren Aufnahmezielen](docs/screenshots/storage.png)](docs/screenshots/storage.png) |
+
+<details>
+<summary>Smartphone: Einstellungen und Bereinigungsvorschau</summary>
+
+<p align="center">
+  <a href="docs/screenshots/settings-mobile.png"><img src="docs/screenshots/settings-mobile.png" width="38%" alt="Allgemeine Einstellungen auf dem Smartphone"></a>
+  <a href="docs/screenshots/cleanup.png"><img src="docs/screenshots/cleanup.png" width="38%" alt="Mobile Vorschau der zu löschenden Aufnahmen vor der Bestätigung"></a>
+</p>
+
+</details>
+
 ## 0.33.3 – Ringspeicher mit zwei Schwellen
 
 Bei 50 GB Puffer beginnt die Automatik unter 50 GB und arbeitet in begrenzten Minutenrunden bis mindestens 60 GB frei sind oder keine geeigneten Clips übrig bleiben. Die zusätzliche Reserve von 10 GB entfällt bei zu kleinen Laufwerken. Die Altersregel bleibt unabhängig. Der laufende Aufnahmeprozess merkt sich die Phase bis zum Neustart. Freier Platz wird im 24-Stunden-Verlauf und bei Löschungen vor/nach der Bereinigung im Journal protokolliert.
