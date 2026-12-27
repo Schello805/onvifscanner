@@ -40,7 +40,7 @@ Neue Aufnahmeziele starten mit 50 GB Puffer. Bestehende Werte bleiben erhalten: 
 
 ## Neu in 0.32.0: Grundriss, Kameravergleich und Wiedergabe
 
-- **Grundriss → Plan**: JPG, PNG oder WebP ab Version 0.32.1 bis 50 MB laden, Kamera wählen und Position antippen. Das Originalbild bleibt lokal im jeweiligen Browser (IndexedDB). Status alle fünf Sekunden bei geöffneter Ansicht, Bewegungen der letzten Minute hervorgehoben.
+- **Grundriss → Plan**: JPG, PNG oder WebP bis 50 MB. Ab 0.34.0 liegen Bild und Pins gemeinsam auf dem NVR unter `data/floorplan`. Nach dem Update den Plan zuerst im bisherigen PC-Browser öffnen: Solange noch kein Serverplan existiert, wird der lokale Plan automatisch übernommen. Danach auf anderen Geräten neu laden. Die Ansicht bleibt pro Gerät einstellbar.
 - **Grundriss → Statistik**: 24 Stunden Ereignisse und Offline-Wechsel, Archivgröße und geschätzte Schreibrate aus vorhandenen Dateien. Fehlalarme können unter den jüngsten 100 Ereignissen pro Kamera lokal markiert werden. Kein automatisches Training.
 - **Wiedergabe**: Bis zu vier Kameras auswählen. Die erste gibt die Zeit vor, weitere Kacheln spielen stumm über den direkten Aufnahmestream (Browser-Codec-Unterstützung erforderlich). Beim Ziehen werden Vorschauen im 5-Sekunden-Raster angefordert.
 - **Meldungen**: Der Capture-Dienst sendet die erste Bewegungsmeldung sofort und bündelt weitere pro Kamera für 90 Sekunden. Ab drei Meldungen folgt eine Zusammenfassung. Statusmeldungen und Aufnahmen bleiben unabhängig. Mit `MOTION_BUNDLE_SECONDS=0` im Capture-Dienst deaktivierbar. Der Dienst muss den neuen Code laden.

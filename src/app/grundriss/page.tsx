@@ -16,18 +16,27 @@ type Usage = { cameraId: string; bytes: number; last24hBytes: number };
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-700 px-3 text-sm hover:border-cyan-400";
 const active = " bg-cyan-400/15 text-cyan-200 border-cyan-400/60";
 const storageKey = "nvr.plan.v1";
-function planImage(file?: File | null) {
+const endpoint = "/api/nvr/floorplan";
+async function storePlan(revision:string, pins:Plan["pins"], file?:Blob|null) {
+  const body = new FormData();
+  body.set("revision",revision);
+  body.set("pins",JSON.stringify(pins));
+  if (file) body.set("image",file,"plan");
+  if (file === null) body.set("remove","1");
+  const response = await fetch(endpoint,{method:"PUT",body});
+  if (!response.ok) throw Error(response.status === 409 ? "Plan wurde auf einem anderen Gerät geändert. Bitte neu laden." : "Grundriss konnte nicht auf dem NVR gespeichert werden.");
+  return response.json();
+}
+function planImage() {
   return new Promise<Blob | undefined>((resolve, reject) => {
     const request = indexedDB.open("nvr.floorplan", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("images");
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const database = request.result;
-      const transaction = database.transaction("images", file === undefined ? "readonly" : "readwrite");
+      const transaction = database.transaction("images", "readonly");
       const store = transaction.objectStore("images");
-      const read = file === undefined ? store.get("plan") : undefined;
-      if (file === null) store.delete("plan");
-      else if (file) store.put(file, "plan");
+      const read = store.get("plan");
       transaction.oncomplete = () => resolve(read?.result);
       transaction.onabort = () => reject(transaction.error);
       database.close();
@@ -179,23 +188,32 @@ export default function FloorPlan() {
   const [now, setNow] = useState(Date.now);
   const board = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(true);
-  useEffect(() => {
-    const image = plan.image;
-    return () => { if (image.startsWith("blob:")) URL.revokeObjectURL(image); };
-  }, [plan.image]);
+  const revision = useRef("");
+  function applyPlan(data: Plan & {revision:string}) {
+    revision.current = data.revision;
+    setPlan({pins:data.pins,image:data.image ? endpoint+"?image="+data.image : ""});
+  }
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) setPlan(JSON.parse(saved));
       setFlags(JSON.parse(localStorage.getItem("nvr.false") || "[]"));
     } catch { setError("Lokale Einstellungen nicht lesbar."); }
     let active = true;
-    planImage().then(blob => {
-      if (!active || !blob) return;
-      const image = URL.createObjectURL(blob);
-      setPlan(previous => ({...previous, image}));
-    }).catch(() => setError("Lokales Grundrissbild nicht lesbar.")).finally(() => setBusy(false));
+    async function load() {
+      const response = await fetch(endpoint,{cache:"no-store"});
+      if (!response.ok) throw Error();
+      let data = await response.json();
+      if (!active) return;
+      if (!data.revision) {
+        const saved = localStorage.getItem(storageKey);
+        const legacy = saved ? JSON.parse(saved) : {pins:{}};
+        let blob = await planImage();
+        if (!blob && legacy.image?.startsWith("data:image/")) blob = await (await fetch(legacy.image)).blob();
+        if (active && (blob || Object.keys(legacy.pins).length)) data = await storePlan("",legacy.pins,blob);
+      }
+      if (active) applyPlan(data);
+    }
+    load().catch(() => {if (active) setError("Grundriss konnte nicht synchronisiert werden. Bitte neu laden.");}).finally(() => {if (active) setBusy(false);});
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -222,9 +240,11 @@ export default function FloorPlan() {
     return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [stats]);
 
-  function save(next: Plan) {
-    try { localStorage.setItem(storageKey, JSON.stringify({...next, image: next.image.startsWith("blob:") ? "" : next.image})); setPlan(next); setError(""); }
-    catch { setError("Speichern fehlgeschlagen. Bitte ein kleineres Bild verwenden oder Browserspeicher prüfen."); }
+  async function save(next: Plan, file?: Blob|null) {
+    setBusy(true);
+    try { applyPlan(await storePlan(revision.current,next.pins,file)); setError(""); }
+    catch (error) { setError(error instanceof Error ? error.message : "Speichern fehlgeschlagen."); }
+    finally { setBusy(false); }
   }
   async function upload(file: File | null) {
     if (busy) return;
@@ -239,12 +259,10 @@ export default function FloorPlan() {
         image.src = url;
         await image.decode();
       }
-      await planImage(file);
-      save({...plan, image: url});
+      await save(plan,file);
     } catch {
-      if (url) URL.revokeObjectURL(url);
-      setError("Bild konnte nicht geladen oder gespeichert werden. Bildformat und freien Browserspeicher prüfen.");
-    } finally { setBusy(false); }
+      setError("Bild konnte nicht geladen werden. Bildformat prüfen.");
+    } finally { if (url) URL.revokeObjectURL(url); setBusy(false); }
   }
   const moving = (camera: Camera) => camera.last && now - Date.parse(camera.last) < 60000 && !stale;
   const current = rows.find(camera => camera.id === selected);
@@ -295,7 +313,7 @@ export default function FloorPlan() {
           <PlanMedia cameras={rows.filter(camera => plan.pins[camera.id]).map(camera => ({...camera,point:plan.pins[camera.id]}))}
             mode={editing || !visible || current ? "icons" : mode} select={select} moving={moving}/>
         </div>
-        <p className="text-xs text-slate-400">{editing ? "Kamera auswählen, dann zum Platzieren oder Verschieben auf den Plan tippen." : "Pin oder Kameranamen für die Livevorschau antippen."} Bild und Positionen bleiben in diesem Browser.</p>
+        <p className="text-xs text-slate-400">{editing ? "Kamera auswählen, dann zum Platzieren oder Verschieben auf den Plan tippen." : "Pin oder Kameranamen für die Livevorschau antippen."} Bild und Positionen sind auf allen Geräten dieses NVR gemeinsam.</p>
       </section>
       <aside className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-3">
         {editing && current && <div className="space-y-2 border-b border-slate-700 pb-3 text-sm">

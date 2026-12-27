@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
 const { build } = require('esbuild');
 const { chromium } = require('playwright');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const http = require('node:http');
 
 async function main() {
   const bundle = await build({
@@ -16,18 +19,51 @@ async function main() {
     } }],
   });
   const browser = await chromium.launch();
+  const directory = await fs.mkdtemp(path.join(require('node:os').tmpdir(),'plan-test-'));
+  const entry = path.resolve('src/app/api/nvr/floorplan/route.ts');
+  const output = path.join(directory,'api.cjs');
+  await build({entryPoints:[entry],platform:'node',bundle:true,outfile:output});
+  const cwd = process.cwd();
+  process.chdir(directory);
+  const api = require(output);
+  process.chdir(cwd);
+  const server = http.createServer(async (req,res) => {
+    const request = new Request('http://localhost'+req.url,{method:req.method,headers:req.headers,body:req.method==='PUT'?req:undefined,duplex:'half'});
+    const response = await api[req.method](request);
+    res.writeHead(response.status,Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const origin = 'http://127.0.0.1:'+server.address().port+'/';
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    page.setDefaultTimeout(5000);
-    await page.route('http://plan.test/**', route => {
+    page.setDefaultTimeout(15000);
+    const fixture = route => {
       const url = new URL(route.request().url());
+      if (url.pathname === '/api/nvr/floorplan') return route.continue();
       if (url.pathname === '/app.js') return route.fulfill({ contentType: 'application/javascript', body: bundle.outputFiles[0].text });
       if (url.pathname === '/api/nvr/overview') return route.fulfill({ json: [{id:'one',name:'Garage',online:true,last:new Date().toISOString(),events:1,outages:0,recent:[{id:'motion',timestamp:new Date().toISOString()}]}] });
       if (url.pathname === '/api/nvr/storage') return route.fulfill({json:{targets:[{stats:{cameraUsage:[{cameraId:'one',bytes:1073741824,last24hBytes:1073741824}]}}]}});
       return route.fulfill({ contentType: 'text/html', body: '<style>section>div:nth-child(2){height:300px}</style><div id="app"></div><script src="/app.js"></script>' });
-    });
-    await page.goto('http://plan.test/');
+    };
+    await page.route(origin+'**',fixture);
+    await page.goto(origin);
     await page.getByText(/Plan laden/).waitFor();
+    await page.evaluate(async () => {
+      localStorage.setItem("nvr.plan.v1",JSON.stringify({pins:{one:{x:33,y:42}}}));
+      const blob = await new Promise(resolve => document.createElement('canvas').toBlob(resolve));
+      const db = await new Promise(resolve => {
+        const request = indexedDB.open('nvr.floorplan',1);
+        request.onsuccess = () => resolve(request.result);
+      });
+      const transaction = db.transaction('images','readwrite');
+      transaction.objectStore('images').put(blob,'plan');
+      await new Promise(resolve => {transaction.oncomplete = resolve;});
+      db.close();
+    });
+    await page.reload();
+    await page.getByAltText('Grundriss').evaluate(image => image.decode());
+    await page.locator('section button[aria-label="Garage"]').waitFor();
     const upload = size => page.locator('input[type=file]').evaluate(async (input, bytes) => {
       const canvas = document.createElement('canvas');
       const png = await new Promise(resolve => canvas.toBlob(resolve));
@@ -39,10 +75,19 @@ async function main() {
     await upload(50 * 1024 ** 2 + 1);
     await page.getByRole('alert').waitFor();
     await upload(50 * 1024 ** 2);
+    await page.getByText(/Plan laden/).waitFor();
     await page.getByAltText('Grundriss').waitFor();
     await page.getByText('Bearbeiten',{exact:true}).click();
     await page.locator('aside button').first().click();
     await page.locator('section > div').nth(1).click();
+    await page.getByText(/Plan laden/).waitFor();
+    await page.locator('section button[aria-label="Garage"]').waitFor();
+    const second = await browser.newPage();
+    await second.route(origin+'**',fixture);
+    await second.goto(origin);
+    await second.locator('section button[aria-label="Garage"]').waitFor();
+    await second.getByAltText('Grundriss').evaluate(image => image.decode());
+    await second.close();
     await page.reload();
     await page.getByAltText('Grundriss').waitFor();
     await page.getByText('Bild entfernen').click();
@@ -69,6 +114,7 @@ async function main() {
     await page.getByText('Bearbeiten',{exact:true}).click();
     await page.locator('section button[aria-label="Garage"]').click();
     await page.getByText('Pin entfernen').click();
+    await page.locator('section button[aria-label="Garage"]').waitFor({state:'detached'});
     assert.equal(await page.locator('section button[aria-label="Garage"]').count(), 0);
     await page.getByText('Statistik').click();
     await page.getByText('1.00 GB').waitFor();
@@ -79,6 +125,6 @@ async function main() {
     await flag.click();
     assert.equal(await flag.getAttribute('aria-pressed'),'false');
     console.log('Floor plan and statistics passed');
-  } finally { await browser.close(); }
+  } finally { await browser.close(); server.close(); await fs.rm(directory,{recursive:true,force:true}); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
