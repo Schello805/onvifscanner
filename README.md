@@ -4,6 +4,10 @@
 
 # ONVIFscanner NVR
 
+## 0.33.4 – Wiederholungen bei kleinen Clips
+
+Bei fehlendem Platzgewinn unterhalb der eingestellten Reserve folgen frühestens nach einer und zwei weiteren Minuten begrenzte Versuche. Pro Wiederholung stoppt die Bereinigung nach 200 Clips oder sobald 512 MiB Dateigröße erreicht sind. Nach drei erfolglosen Durchläufen bleibt der Löschschutz aktiv. Oberhalb der Mindestreserve beendet ein ausbleibender Platzgewinn nur den laufenden Zyklus. Das Journal unterscheidet gelöschte Dateigröße und tatsächlich verfügbaren Speicher.
+
 ## Einblicke in die App
 
 Die Screenshots zeigen die Oberfläche mit Beispieldaten. Zum Vergrößern auf ein Bild klicken.

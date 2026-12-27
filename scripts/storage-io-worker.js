@@ -274,7 +274,7 @@ function execute(operation, args) {
     const deletedPaths = [];
     let freedBytes = 0;
     for (const file of files) {
-      if (deletedPaths.length >= (args.retry ? 1 : 200) || freedBytes >= 1024 ** 3) break;
+      if (deletedPaths.length >= 200 || freedBytes >= (args.retry ? 512 * 1024 ** 2 : 1024 ** 3)) break;
       try {
         const stat = fs.lstatSync(file.fullPath);
         if (!stat.isFile() || stat.size !== file.size || stat.mtimeMs !== file.mtimeMs || String(stat.dev) !== disk.volumeId) continue;
@@ -304,7 +304,7 @@ function execute(operation, args) {
     const error = !deletedPaths.length && disk.freeBytes < args.minFreeSpaceGb * 1024 ** 3 && (args.assigned || files.length || recordingPresence(target))
       ? 'Puffer unterschritten, aber keine löschbaren Clips gefunden. Pfad, Alter und Schreibzugriff prüfen.' : undefined;
     const continueReserve = goalGb > args.minFreeSpaceGb && after.freeBytes < goalGb * 1024 ** 3 && deletedPaths.length > 0;
-    return { deletedPaths, deletedFiles: deletedPaths.length, freeBefore: disk.freeBytes, freeAfter: after.freeBytes, goalGb, continueReserve, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes), error };
+    return { deletedPaths, deletedFiles: deletedPaths.length, removedBytes: freedBytes, freeBefore: disk.freeBytes, freeAfter: after.freeBytes, goalGb, continueReserve, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes), error };
   }
   throw new Error(`Unbekannter Speicherauftrag: ${operation}`);
 }

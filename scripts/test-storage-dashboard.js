@@ -36,6 +36,13 @@ async function main() {
       await fs.copyFile(old, path.join(full, 'old.mp4'));
       await fs.utimes(path.join(full, 'old.mp4'), new Date(0), new Date(0));
       assert.equal(execute('retention', {path: full, maxDays: 14}).deletedFiles, 1);
+      for (const name of ['first.mp4', 'second.mp4']) {
+        await fs.copyFile(old, path.join(full, name));
+        await fs.utimes(path.join(full, name), new Date(0), new Date(0));
+      }
+      const batch = execute('retention', {path: full, maxDays: 14, retry:true});
+      assert.equal(batch.deletedFiles, 2);
+      assert.equal(batch.removedBytes, 6);
     } finally { syncFs.writeFileSync = write; }
     assert.equal(execute('probe', { path: root, checkRecordings: true }).hasRecordings, true);
     const target = { id: 'target', name: 'Local', path: root, enabled: true, maxDays: 14, minFreeSpaceGb: 0 };
@@ -101,11 +108,11 @@ async function main() {
     assert.equal(reserveGoal({minFreeSpaceGb:0,continueReserve:true},{totalBytes:900*gib,freeBytes:0}),0);
     assert.equal(reserveGoal(limited,{totalBytes:55*gib,freeBytes:49*gib}),50);
     await guarded(limited, true);
-    clock += 60000;
+    clock += 30000;
     await assert.rejects(guarded(limited, true), /Platzgewinn/);
-    clock += 4 * 60000;
+    clock += 30000;
     await guarded(limited, true);
-    clock += 15 * 60000;
+    clock += 2 * 60000;
     await guarded(limited, true);
     clock += 3600000;
     await assert.rejects(guarded(limited, true), /Drei Löschversuche/);
