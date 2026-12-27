@@ -11,7 +11,7 @@ type Camera = {
   id: string; ip: string; name: string; online: boolean | null; last: string | null;
   person?: boolean; events?: number; outages?: number; recent?: { id: string; timestamp: string; message: string }[];
 };
-type Point = { x: number; y: number; angle?: number };
+type Point = { x: number; y: number; angle?: number; fov?: number };
 type Plan = { image: string; pins: Record<string, Point> };
 type Usage = { cameraId: string; bytes: number; last24hBytes: number };
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-700 px-3 text-sm hover:border-cyan-400";
@@ -162,7 +162,9 @@ function PlanMedia({cameras, mode, select, moving, hover, scale, fields}: {
   return <>
     {fields && cameras.map(({id,point}) => point.angle !== undefined && <div key={id} aria-hidden="true"
       className="pointer-events-none absolute aspect-square w-[40%] -translate-x-1/2 -translate-y-1/2 rounded-full"
-      style={{left:point.x+"%",top:point.y+"%",background:"conic-gradient(from "+(point.angle-45)+"deg, #22d3ee88, #22d3ee33 45deg, #22d3ee88 90deg, transparent 90deg)",maskImage:"radial-gradient(closest-side,black 45%,transparent)"}}/>)}
+      style={{left:point.x+"%",top:point.y+"%",
+        background:`conic-gradient(from ${point.angle-(point.fov??90)/2}deg, #22d3ee99, #22d3ee44 ${(point.fov??90)/2}deg, #22d3ee99 ${point.fov??90}deg, transparent ${point.fov??90}deg)`,
+        maskImage:"radial-gradient(closest-side,black 45%,transparent)"}}/>)}
     {cameras.map((camera,index) => {
     const {id,name} = camera;
     const fallback = mode === "live" && (liveErrors[id] || (mobile && index >= 4));
@@ -282,7 +284,11 @@ export default function FloorPlan() {
 
   async function save(next: Plan, file?: Blob|null) {
     setBusy(true);
-    try { applyPlan(await storePlan(revision.current,next.pins,file)); setError(""); }
+    try {
+      applyPlan(await storePlan(revision.current,next.pins,file));
+      if (file && !Object.keys(next.pins).length) setEditing(true);
+      setError("");
+    }
     catch (error) { setError(error instanceof Error ? error.message : "Speichern fehlgeschlagen."); }
     finally { setBusy(false); }
   }
@@ -307,6 +313,9 @@ export default function FloorPlan() {
   const moving = (camera: Camera) => !stale && (camera.person || (camera.last && now - Date.parse(camera.last) < 60000));
   const preview = rows.find(camera=>camera.id===hovered);
   const current = rows.find(camera => camera.id === selected);
+  const hasPins = Object.keys(plan.pins).length > 0;
+  const starting = !editing && !plan.image && !hasPins;
+  const unplaced = rows.filter(camera=>!plan.pins[camera.id]);
   const comparisons = rows.map(camera => {
     const files = usage.filter(item => item.cameraId === camera.id || item.cameraId === camera.ip);
     const bytes = files.reduce((total,item) => total + item.bytes, 0);
@@ -318,13 +327,13 @@ export default function FloorPlan() {
   return <main className={full ? "fixed inset-0 z-[1500] bg-slate-950 text-slate-100" : "mx-auto max-w-7xl space-y-1.5 px-2 pt-1 pb-28 text-slate-100"}>
     {preview && visible && !editing && !current && !stats && <HoverStream key={preview.id} camera={preview}/>}
     {!full && <>
-    <div className="flex flex-wrap items-center justify-between gap-1">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="sr-only">{stats ? "Kameravergleich · 24 Stunden" : "Grundriss"}</h1>
-      <div className="flex gap-1">
+      <div className="flex gap-2">
         <button className={button + (!stats ? active : "")} onClick={() => setStats(false)}><MapPinned size={17}/> Plan</button>
         <button className={button + (stats ? active : "")} onClick={() => setStats(true)}><ChartColumn size={17}/> Statistik</button>
       </div>
-      {!stats && !editing && <select aria-label="Kameraansicht" className={button+" bg-slate-900 text-cyan-200"} value={mode} onChange={event => {
+      {!stats && !editing && hasPins && <select aria-label="Kameraansicht" className={button+" bg-slate-900 text-cyan-200"} value={mode} onChange={event => {
         const value = event.target.value as Mode;
         setMode(value);
         try { localStorage.setItem("nvr.plan.mode",value); } catch {}
@@ -333,25 +342,36 @@ export default function FloorPlan() {
         <option value="images">Bilder · 10 s</option>
         <option value="live">Live</option>
       </select>}
-      {!stats ? <button className={button+(editing ? active : "")} onClick={() => {select(""); setEditing(!editing);}}>{editing ? "Fertig" : "Bearbeiten"}</button> : <strong>Kameravergleich · 24 h</strong>}
+      {!stats ? !starting && <button disabled={busy} className={button+(editing ? active : "")} onClick={() => {select(""); setEditing(!editing);}}>{editing ? "Fertig" : hasPins ? "Bearbeiten" : "Kameras platzieren"}</button> : <strong>Kameravergleich · 24 h</strong>}
     </div>
     </>}
     {!stats && !editing && current && <LivePreview camera={current} close={() => select("")}/>}
     {stale && <p role="alert" className="text-amber-300">Kamerastatus nicht aktuell.</p>}
     {error && <p role="alert" className="text-rose-300">{error}</p>}
-    {!stats ? <div className={full?"":"grid items-start gap-4 lg:grid-cols-[1fr_290px]"}>
+    {!stats ? <div className={full || starting?"":"grid items-start gap-4 lg:grid-cols-[1fr_290px]"}>
       <section className="flex min-w-0 flex-col gap-2">
-        <div className={full?"hidden":"order-last flex flex-wrap items-center gap-2 text-xs text-slate-300"}>
-          <label className={button + " cursor-pointer focus-within:ring"}><Upload size={16}/> {busy ? "Bitte warten …" : "Plan laden · bis 50 MB"}<input disabled={busy} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = "";}}/></label>
+        <div className={full?"hidden":starting?"mt-4 flex min-h-[45vh] flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-cyan-800 bg-slate-900/80 p-6 text-center":"order-last flex flex-wrap items-center gap-3 text-xs text-slate-300"}>
+          {starting && <><MapPinned size={36} className="text-cyan-300"/><h2 className="text-xl font-semibold">Grundriss einrichten</h2>
+            <p className="max-w-sm text-sm text-slate-300">Lade ein Bild hoch und platziere deine Kameras darauf. Die Blickrichtung stellst du danach ein.</p></>}
+          <label className={button + " cursor-pointer focus-within:ring"+(starting?" bg-cyan-300 font-semibold text-slate-950":"")}><Upload size={16}/> {busy ? "Bitte warten …" : "Plan laden · bis 50 MB"}<input disabled={busy} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = "";}}/></label>
+          {starting && <><span className="text-xs text-slate-400">JPG, PNG oder WebP</span><button disabled={busy} className={button} onClick={()=>setEditing(true)}>Ohne Bild starten</button></>}
           {plan.image && <button disabled={busy} className={button} onClick={() => upload(null)}>Bild entfernen</button>}
-          <span className="text-emerald-300">● Online</span><span className="text-rose-300">● Offline</span><span className="text-orange-300">● Bewegung · 60 s</span><span className="text-red-400">● Person</span>
+          {!starting && !editing && <><span className="text-emerald-300">● Online</span><span className="text-rose-300">● Offline</span><span className="text-orange-300">● Bewegung · 60 s</span><span className="text-red-400">● Person</span></>}
         </div>
-        <div className={full?"grid h-dvh place-items-center":"relative pt-14"}>
-          <div className={(full?"fixed bottom-5 left-1/2 -translate-x-1/2":"absolute right-2 top-2")+" z-30 flex rounded-xl border border-slate-700 bg-slate-950/90 shadow-lg"}>
+        {editing && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-cyan-900 bg-slate-900 p-3 text-sm">
+          <select aria-label="Kamera platzieren" className={button+" max-w-full bg-slate-950 text-cyan-200"} value={selected} onChange={event=>select(event.target.value)}>
+            <option value="">Kamera auswählen</option>
+            {rows.map(camera=><option key={camera.id} value={camera.id}>{camera.name}{plan.pins[camera.id]?" · platziert":""}</option>)}
+          </select>
+          <span role="status">{!rows.length?"Keine Kameras verfügbar.":!current?"Kamera wählen und auf den Plan tippen.":!plan.pins[current.id]?"Auf den gewünschten Standort tippen.":"Standort antippen zum Verschieben oder Sichtfeld einstellen."}</span>
+          {current && plan.pins[current.id] && unplaced.length>0 && <button className={button+active} onClick={()=>select(unplaced[0].id)}>Nächste Kamera</button>}
+        </div>}
+        <div className={starting?"hidden":full?"grid h-dvh place-items-center":"relative pt-16"}>
+          <div className={(full?"fixed bottom-5 left-1/2 -translate-x-1/2":"absolute right-0 top-1")+" z-30 flex gap-2 rounded-xl bg-slate-950/90 p-1 shadow-lg"}>
             <button className={button} aria-label="Verkleinern" onClick={()=>zoom(0.8)}><Minus size={16}/></button>
             <button className={button} aria-label="Ansicht zurücksetzen" onClick={reset}><Scan size={16}/>{Math.round(view.scale*100)}%</button>
             <button className={button} aria-label="Vergrößern" onClick={()=>zoom(1.25)}><Plus size={16}/></button>
-            <button className={button+(fields?active:"")} title="Sichtfelder" aria-label="Sichtfelder" aria-pressed={fields} onClick={()=>setFields(!fields)}><Fan size={16}/></button>
+            <button className={button+(fields?active:"")} title="Alle Sichtfelder ein- oder ausblenden" aria-label="Sichtfelder" aria-pressed={fields} onClick={()=>setFields(!fields)}><Fan size={16}/><span className="hidden sm:inline">Sichtfelder</span></button>
             {!editing && <button className={button} aria-label={full?"Vollbild verlassen":"Vollbild"} onClick={()=>setFull(!full)}>{full?<Minimize size={16}/>:<Maximize size={16}/>}</button>}
           </div>
           <div ref={frame} className="relative select-none overflow-hidden rounded-2xl bg-slate-900"
@@ -360,32 +380,46 @@ export default function FloorPlan() {
         <div ref={board} onClick={event => {
           if (!editing || busy || !current || !board.current) return;
           const rect = board.current.getBoundingClientRect();
-          save({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],x:100*(event.clientX-rect.left)/rect.width,y:100*(event.clientY-rect.top)/rect.height}}});
+          const previous = plan.pins[current.id];
+          if (!previous) setFields(true);
+          void save({...plan,pins:{...plan.pins,[current.id]:{...(previous ?? {angle:0,fov:90}),x:100*(event.clientX-rect.left)/rect.width,y:100*(event.clientY-rect.top)/rect.height}}});
         }} className={"relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 " + (plan.image ? "" : "aspect-[4/3] ") + (editing && current ? " cursor-crosshair" : "")}
           style={{transformOrigin:"top left",transform:"translate("+view.x+"px,"+view.y+"px) scale("+view.scale+")",backgroundImage:"linear-gradient(#33415555 1px,transparent 1px),linear-gradient(90deg,#33415555 1px,transparent 1px)",backgroundSize:"28px 28px"}}>
           {plan.image && <img alt="Grundriss" onLoad={event=>setAspect(event.currentTarget.naturalWidth/event.currentTarget.naturalHeight)} draggable={false} src={plan.image} className="block h-auto w-full"/>}
-          {!plan.image && !Object.keys(plan.pins).length && <p className="absolute inset-0 grid place-items-center text-center text-sm text-slate-400">Bild unten laden oder über „Bearbeiten“ Kameras platzieren</p>}
+          {!plan.image && !hasPins && <p className="pointer-events-none absolute inset-0 grid place-items-center text-center text-sm text-slate-400">{current ? current.name+" hier platzieren" : "Wähle oben eine Kamera"}</p>}
           <PlanMedia cameras={rows.filter(camera => plan.pins[camera.id]).map(camera => ({...camera,point:plan.pins[camera.id]}))}
             mode={editing || !visible || current ? "icons" : mode} select={id=>{hover("");select(id);}} moving={moving} scale={view.scale} fields={fields} hover={hover}/>
         </div></div>
         </div>
-        <p hidden={full} className="text-xs text-slate-400">{editing ? "Kamera auswählen, dann zum Platzieren oder Verschieben auf den Plan tippen." : "Pin oder Kameranamen für die Livevorschau antippen."} Bild und Positionen sind auf allen Geräten dieses NVR gemeinsam.</p>
+        <p hidden={full || starting} className="text-xs text-slate-400">{editing ? "Änderungen werden automatisch auf dem NVR gespeichert." : "Pin oder Kameranamen für die Livevorschau antippen."}</p>
       </section>
-      <aside hidden={full} className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-3">
-        {editing && current && <div className="space-y-2 border-b border-slate-700 pb-3 text-sm">
-          {plan.pins[current.id] && <div className="space-y-2">
-            <label className="flex items-center gap-2"><input type="checkbox" disabled={busy} checked={plan.pins[current.id].angle!==undefined} onChange={event=>{
-              setFields(true);
-              void save({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],angle:event.target.checked?0:undefined}}});
-            }}/>Sichtfeld · 90°</label>
-            {plan.pins[current.id].angle!==undefined && <label className="block">Blickrichtung · {plan.pins[current.id].angle}°
-              <input aria-label="Blickrichtung" type="range" min="0" max="359" className="block h-10 w-full touch-none accent-cyan-400" disabled={busy} value={plan.pins[current.id].angle}
-                onChange={event=>setPlan({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],angle:Number(event.target.value)}}})}
-                onPointerUp={event=>void save({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],angle:Number(event.currentTarget.value)}}})} onKeyUp={()=>void save(plan)}/>
-            </label>}
-          </div>}
+      <aside hidden={full || starting} className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-3">
+        {editing && current && <div className="space-y-3 border-b border-slate-700 pb-4 text-sm">
           <strong>{current.name}</strong><p>{current.last ? "Bewegung: "+new Date(current.last).toLocaleString("de-DE") : "Keine Bewegung gespeichert"}</p>
-          <div className="flex flex-wrap gap-2"><Link className={button+active} href={playback(current,current.last || undefined)}>Wiedergabe</Link>
+          {plan.pins[current.id] ? <div className="rounded-xl border border-cyan-900 bg-cyan-950/30 px-3 py-1">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 font-semibold text-cyan-200">
+              <input type="checkbox" className="size-5 accent-cyan-400" disabled={busy} checked={plan.pins[current.id].angle!==undefined} onChange={event=>{
+                setFields(true);
+                void save({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],angle:event.target.checked?0:undefined}}});
+              }}/>Sichtfeld anzeigen
+            </label>
+            {plan.pins[current.id].angle===undefined ? <p className="pb-2 text-xs text-slate-300">Aktivieren, um Richtung und Öffnungswinkel einzustellen.</p> :
+              (["angle","fov"] as const).map(key=>{
+                const direction = key==="angle";
+                const label = direction ? "Blickrichtung" : "Öffnungswinkel";
+                const value = plan.pins[current.id][key] ?? (direction?0:90);
+                const updated = (degrees:number)=>({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],[key]:degrees}}});
+                return <label key={key} className="block border-t border-cyan-900/60 pt-3">
+                  <span className="flex justify-between">{label}<b className="text-cyan-200">{value}°</b></span>
+                  <input aria-label={label} type="range" min={direction?0:10} max={direction?359:180}
+                    className="block h-11 w-full touch-none accent-cyan-400" disabled={busy} value={value}
+                    onChange={event=>{setFields(true);setPlan(updated(event.target.valueAsNumber));}}
+                    onPointerUp={event=>void save(updated(event.currentTarget.valueAsNumber))}
+                    onKeyUp={event=>{if (/^(Arrow|Page|Home|End)/.test(event.key)) void save(plan);}}/>
+                </label>;
+              })}
+          </div> : <p className="text-cyan-200">Zuerst auf dem Plan platzieren, dann das Sichtfeld einstellen.</p>}
+          <div className="grid grid-cols-2 gap-3"><Link className={button+active+" col-span-2"} href={playback(current,current.last || undefined)}>Wiedergabe</Link>
           {plan.pins[current.id] && <button className={button} onClick={() => {const pins={...plan.pins}; delete pins[current.id]; save({...plan,pins});}}>Pin entfernen</button>}
           <button className={button} onClick={() => select("")}>Abwählen</button></div>
         </div>}

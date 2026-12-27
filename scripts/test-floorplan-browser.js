@@ -51,6 +51,9 @@ async function main() {
     await page.route(origin+'**',fixture);
     await page.goto(origin);
     await page.getByText(/Plan laden/).waitFor();
+    await page.getByText('Ohne Bild starten').click();
+    await page.getByLabel('Kamera platzieren').selectOption('one');
+    await page.getByText('Garage hier platzieren').waitFor();
     await page.evaluate(async () => {
       localStorage.setItem("nvr.plan.v1",JSON.stringify({pins:{one:{x:33,y:42}}}));
       const blob = await new Promise(resolve => document.createElement('canvas').toBlob(resolve));
@@ -81,7 +84,7 @@ async function main() {
     await page.getByAltText('Grundriss').waitFor();
     await page.getByText('Bearbeiten',{exact:true}).click();
     await page.locator('aside button').first().click();
-    await page.locator('section > div').nth(1).click();
+    await page.getByAltText('Grundriss').click();
     await page.getByText(/Plan laden/).waitFor();
     await page.locator('section button[aria-label="Garage"]').waitFor();
     const second = await browser.newPage();
@@ -126,9 +129,23 @@ async function main() {
     await page.locator('section button[aria-label="Garage"]').click();
     await page.getByRole('checkbox').click();
     await page.getByLabel('Blickrichtung',{exact:true}).waitFor();
+    const width = page.getByLabel('Öffnungswinkel',{exact:true});
+    assert.equal(await width.inputValue(), '90');
+    const savedWidth = page.waitForResponse(response => response.request().method()==='PUT');
+    await width.press('End');
+    assert.equal((await (await savedWidth).json()).pins.one.fov,180);
     await page.getByText('Pin entfernen').click();
     await page.locator('section button[aria-label="Garage"]').waitFor({state:'detached'});
     assert.equal(await page.locator('section button[aria-label="Garage"]').count(), 0);
+    await page.getByLabel('Sichtfelder',{exact:true}).click();
+    const placed = page.waitForResponse(response=>response.request().method()==='PUT');
+    await page.locator('section .cursor-crosshair').click();
+    const pinData = (await (await placed).json()).pins.one;
+    assert.equal(pinData.angle,0);
+    assert.equal(pinData.fov,90);
+    await page.getByLabel('Öffnungswinkel',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('checkbox').isChecked(),true);
+    assert.equal(await page.getByLabel('Sichtfelder',{exact:true}).getAttribute('aria-pressed'),'true');
     await page.getByText('Statistik').click();
     await page.getByText('1.00 GB').waitFor();
     await page.locator('summary').click();
