@@ -48,6 +48,18 @@ async function main() {
     const target = { id: 'target', name: 'Local', path: root, enabled: true, maxDays: 14, minFreeSpaceGb: 0 };
     const prisma = { storageTarget: { findMany: async () => target.enabled ? [target] : [], findUnique: async () => target }, motionRecording: { updateMany: async () => {} }, settings: { findUnique: async () => ({ ntfyTopic: 'test', ntfyServer: 'https://notify.example' }) } };
     let time = Date.now();
+    const batches = [];
+    const interrupted = createCleanupPreview({ prisma, directory, io: async (operation, args) => {
+      if (operation === 'retentionPreview') return { candidates: Array.from({ length: 70 }, (_, index) => ({ name: String(index) })) };
+      batches.push(args.candidates.length);
+      if (batches.length > 1) throw new Error('Zeitlimit');
+      return { deletedFiles: 32, deletedPaths: args.candidates.map(file => file.name), freedBytes: 123, skippedFiles: 0 };
+    } });
+    const [partial] = await interrupted.execute((await interrupted.preview()).token);
+    assert.deepEqual(batches, [32, 32]);
+    assert.equal(partial.deletedFiles, 32);
+    assert.equal(partial.freedBytes, 123);
+    assert.match(partial.error, /Zeitlimit/);
     const cleanup = createCleanupPreview({ prisma, directory, now: () => time, io: async (operation, args) => execute(operation, args) });
     const preview = await cleanup.preview();
     assert.equal(preview.targets[0].files, 1);

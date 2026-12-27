@@ -64,7 +64,7 @@ function createStorageIO({ workerPath: taskWorkerPath = workerPath, timeoutMs = 
       const timer = setTimeout(() => {
         finish(Object.assign(new Error('Aufnahmespeicher antwortet nicht (Zeitlimit). Livebilder bleiben verfügbar.'), { code: child ? 'STORAGE_TIMEOUT' : 'STORAGE_BUSY' }));
         child?.kill('SIGKILL');
-      }, operation === 'retention' ? Math.max(timeoutMs, 30000) : timeoutMs);
+      }, ['retention', 'retentionPreview', 'retentionDelete'].includes(operation) ? Math.max(timeoutMs, 30000) : timeoutMs);
       launch = () => { try {
         if (settled) return;
         child = forkProcess(taskWorkerPath, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: ['--max-old-space-size=128'], ...forkOptions });

@@ -40,13 +40,27 @@ function createCleanupPreview({ prisma, io = runStorageIO, directory = process.c
     const results = [];
     try {
       for (const plan of saved.plans) {
-        try {
-          const result = await io('retentionDelete', { path: plan.target.path, device: plan.device, candidates: plan.candidates });
-          let metadataError;
-          try { for (let offset = 0; offset < result.deletedPaths.length; offset += 200) await prisma.motionRecording.updateMany({ where: { filePath: { in: result.deletedPaths.slice(offset, offset + 200) } }, data: { status: 'deleted', filePath: null } }); }
-          catch { metadataError = 'Dateien gelöscht, aber Datenbank-Metadaten konnten nicht vollständig aktualisiert werden.'; }
-          results.push({ targetId: plan.target.id, name: plan.target.name, deletedFiles: result.deletedFiles, freedBytes: result.freedBytes, skippedFiles: result.skippedFiles, error: metadataError });
-        } catch (error) { results.push({ targetId: plan.target.id, name: plan.target.name, deletedFiles: 0, freedBytes: 0, error: `${error.message} Bereits ausgeführte Teillöschungen sind gegebenenfalls nicht zählbar; erneut eine Vorschau erstellen.` }); }
+        const total = { targetId: plan.target.id, name: plan.target.name, deletedFiles: 0, freedBytes: 0, skippedFiles: 0 };
+        for (let offset = 0; offset < plan.candidates.length; offset += 32) {
+          let result;
+          try {
+            result = await io('retentionDelete', { path: plan.target.path, device: plan.device, candidates: plan.candidates.slice(offset, offset + 32) });
+          } catch (error) {
+            total.error = `${error.message} ${total.deletedFiles} Löschungen bestätigt. Letzter Block unklar; neue Vorschau erstellen.`;
+            break;
+          }
+          total.deletedFiles += result.deletedFiles;
+          total.freedBytes += result.freedBytes;
+          total.skippedFiles += result.skippedFiles;
+          if (!result.deletedPaths.length) continue;
+          try {
+            await prisma.motionRecording.updateMany({ where: { filePath: { in: result.deletedPaths } }, data: { status: 'deleted', filePath: null } });
+          } catch {
+            total.error = 'Dateien gelöscht, aber Datenbank-Metadaten konnten nicht vollständig aktualisiert werden.';
+            break;
+          }
+        }
+        results.push(total);
       }
     } finally { await fs.unlink(running).catch(() => undefined); }
     return results;
