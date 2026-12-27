@@ -113,7 +113,7 @@ async function main() {
       const goalGb = reserveGoal(args, {totalBytes:900*gib, freeBytes:remaining*gib});
       return {goalGb, continueReserve:remaining < goalGb, deletedFiles:1, freedBytes:gib};
     });
-    for (const [free, expected] of [[49,60],[50,60],[59,60],[60,60],[55,50],[50,50],[49,60]]) {
+    for (const [free, expected] of [[49,60],[50,60],[59,60],[60,60],[55,50],[50,60],[49,60]]) {
       remaining = free;
       assert.equal((await cycle(limited,true)).goalGb, expected);
     }
@@ -133,12 +133,15 @@ async function main() {
     assert.deepEqual(retries, [false,true,true,false]);
     const policy = {maxDays:14, minFreeSpaceGb:50};
     const history = [1, 24, 72].map(hours => ({mtimeMs: time - hours * 3600000, size:gib}));
+    const goalGb = reserveGoal(policy, { totalBytes: 1000*gib, freeBytes: 50*gib });
+    const young = history.slice(0, 2).map(file => ({ ...file, size: 10*gib }));
+    assert.deepEqual(retentionPlan(young, { ...policy, goalGb }, 50*gib, time), [{ ...young[1], reason: 'reserve' }]);
     assert.equal(retentionPlan(history, policy, 50*gib, time).length, 0);
-    assert.equal(retentionPlan(history, {...policy,goalGb:60}, 55*gib, time).length, 1);
+    assert.equal(retentionPlan(history, {...policy,goalGb:60}, 55*gib, time).length, 3);
     assert.equal(retentionPlan(history, {...policy,goalGb:60}, 60*gib, time).length, 0);
-    assert.equal(retentionPlan(history, {minFreeSpaceGb:10,goalGb:20}, 15*gib, time).length, 1);
-    assert.equal(retentionPlan(history, policy, 20*gib, time).length, 1);
-    assert.equal(retentionPlan(history, policy, 18*gib, time).length, 2);
+    assert.equal(retentionPlan(history, {minFreeSpaceGb:10,goalGb:20}, 15*gib, time).length, 3);
+    assert.equal(retentionPlan(history, policy, 20*gib, time).length, 3);
+    assert.equal(retentionPlan(history, policy, 18*gib, time).length, 3);
     assert.equal(retentionPlan(history, policy, 0, time).length, 3);
     assert.equal(retentionPlan(history, {...policy,minFreeSpaceGb:0}, 0, time).length, 0);
     assert.equal(execute('retentionDelete', { path: root, device: (await fs.stat(root)).dev, candidates: [{ fullPath: recent, ino: recentStat.ino, size: recentStat.size, mtimeMs: recentStat.mtimeMs }] }).deletedFiles, 0);

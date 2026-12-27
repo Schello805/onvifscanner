@@ -116,7 +116,7 @@ function reserveGoal(args, disk) {
   const start = args.minFreeSpaceGb || 0;
   const capacity = disk.totalBytes / 1024 ** 3;
   if (!start || capacity < start + 10) return start;
-  return args.continueReserve || disk.freeBytes < start * 1024 ** 3 ? start + 10 : start;
+  return args.continueReserve || disk.freeBytes <= start * 1024 ** 3 ? start + 10 : start;
 }
 
 function retentionPlan(files, args, freeBytes, now = Date.now()) {
@@ -125,8 +125,7 @@ function retentionPlan(files, args, freeBytes, now = Date.now()) {
   for (const file of [...files].sort((first, second) => first.mtimeMs - second.mtimeMs)) {
     if (now - file.mtimeMs < 5 * 60000) continue;
     const expired = args.maxDays > 0 && now - file.mtimeMs > args.maxDays * 86400000;
-    const emergency = args.minFreeSpaceGb > 0 && free < (args.goalGb ?? args.minFreeSpaceGb) * 1024 ** 3 &&
-      (now - file.mtimeMs > 48 * 3600000 || free < Math.min(20, args.minFreeSpaceGb) * 1024 ** 3);
+    const emergency = args.minFreeSpaceGb > 0 && free < (args.goalGb ?? args.minFreeSpaceGb) * 1024 ** 3;
     if (!expired && !emergency) continue;
     selected.push({ ...file, reason: expired ? 'age' : 'reserve' });
     free += file.size;
@@ -246,7 +245,7 @@ function execute(operation, args) {
     return { ...disk, archiveKnown: true, cameraUsage: [...cameras.values()].sort((first, second) => second.last24hBytes - first.last24hBytes), recordingsCount: files.length, recordingsSizeBytes: size, estimatedDailyBytes: daily, estimatedDaysRemaining: daily && disk.freeBytes ? Math.max(1, Math.floor(disk.freeBytes / daily)) : null };
   }
   if (operation === 'retentionPreview') {
-    const selected = retentionPlan(inventory(target, { recursive: true }), args, disk.freeBytes);
+    const selected = retentionPlan(inventory(target, { recursive: true }), { ...args, goalGb: reserveGoal(args, disk) }, disk.freeBytes);
     if (selected.length > 5000) throw new Error('Mehr als 5000 betroffene Clips. Aufbewahrungsregeln enger wählen und erneut prüfen.');
     return { device: fs.statSync(target).dev, candidates: selected.map(file => ({ ...file, ino: fs.lstatSync(file.fullPath).ino })), freedBytes: selected.reduce((sum, file) => sum + file.size, 0) };
   }

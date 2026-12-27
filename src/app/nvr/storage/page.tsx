@@ -681,7 +681,7 @@ export default function StorageManagementPage() {
               <span className="text-rose-400">🛡️</span> 2. Speicher-Puffer (Notfall)
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Pufferprüfung jede Minute. Unter dem eingestellten Puffer wird schrittweise bis 10 GB darüber bereinigt, sofern die Kapazität reicht. Unter 20 GB können bei unterschrittenem Puffer auch Clips unter 48 Stunden gelöscht werden.
+              Pufferprüfung jede Minute. Unter dem eingestellten Puffer wird schrittweise bis 10 GB darüber bereinigt, sofern die Kapazität reicht. Entscheidend ist der freie Platz im Dateisystem. Die ältesten Clips werden zuerst gelöscht, die letzten 5 Minuten bleiben geschützt.
             </p>
           </div>
 
@@ -1694,7 +1694,7 @@ export default function StorageManagementPage() {
                 </div>
 
                 <p className="text-[11px] text-slate-400 leading-relaxed border-t border-slate-800/60 pt-2">
-                  Pufferprüfung jede Minute, Altersprüfung alle 15 Minuten. {editingTarget.maxDays ? `Altersgrenze: ${editingTarget.maxDays} Tage.` : "Keine Altersgrenze."} {editingTarget.minFreeSpaceGb ? `Unter ${editingTarget.minFreeSpaceGb} GB freiem Platz werden die ältesten Clips gelöscht. Unter ${Math.min(20, editingTarget.minFreeSpaceGb)} GB auch Clips unter 48 Stunden. Die letzten 5 Minuten bleiben geschützt.` : "Pufferregel aus."}
+                  Pufferprüfung jede Minute, Altersprüfung alle 15 Minuten. {editingTarget.maxDays ? `Altersgrenze: ${editingTarget.maxDays} Tage.` : "Keine Altersgrenze."} {editingTarget.minFreeSpaceGb ? `Unter ${editingTarget.minFreeSpaceGb} GB freiem Platz werden die ältesten Clips gelöscht. Die letzten 5 Minuten bleiben geschützt.` : "Pufferregel aus."}
                 </p>
               </div>
 
