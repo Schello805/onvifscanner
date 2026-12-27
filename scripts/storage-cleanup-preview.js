@@ -3,7 +3,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { runStorageIO } = require('./storage-io');
 
-function createCleanupPreview({ prisma, io = runStorageIO, directory = process.cwd(), now = Date.now } = {}) {
+function createCleanupPreview({ prisma, io = runStorageIO, directory = process.cwd(), now = Date.now, settleMs = 6000 } = {}) {
   const root = path.join(directory, 'data/cleanup-previews');
   const preview = async targetId => {
     const targets = await prisma.storageTarget.findMany({ where: targetId ? { id: targetId, enabled: true } : { enabled: true } });
@@ -47,6 +47,7 @@ function createCleanupPreview({ prisma, io = runStorageIO, directory = process.c
     try {
       for (const plan of saved.plans) {
         const total = { targetId: plan.target.id, name: plan.target.name, deletedFiles: 0, freedBytes: 0, skippedFiles: 0 };
+        let freeBefore;
         for (let offset = 0; offset < plan.candidates.length; offset += 32) {
           let result;
           try {
@@ -56,16 +57,33 @@ function createCleanupPreview({ prisma, io = runStorageIO, directory = process.c
             break;
           }
           total.deletedFiles += result.deletedFiles;
-          total.freedBytes += result.freedBytes;
+          freeBefore ??= result.freeBefore;
+          total.freedBytes = freeBefore === undefined ? total.freedBytes + result.freedBytes : Math.max(0, result.freeAfter - freeBefore);
+          if (result.error) total.error = result.error;
           total.skippedFiles += result.skippedFiles;
           processed += result.deletedFiles + result.skippedFiles;
           onProgress?.(processed, count);
-          if (!result.deletedPaths.length) continue;
+          if (!result.deletedPaths.length) {
+            if (total.error) break;
+            continue;
+          }
           try {
             await prisma.motionRecording.updateMany({ where: { filePath: { in: result.deletedPaths } }, data: { status: 'deleted', filePath: null } });
           } catch {
             total.error = 'Dateien gelöscht, aber Datenbank-Metadaten konnten nicht vollständig aktualisiert werden.';
             break;
+          }
+          if (total.error) break;
+        }
+        if (total.deletedFiles && freeBefore !== undefined) {
+          await new Promise(resolve => setTimeout(resolve, settleMs));
+          try {
+            const disk = await io('probeRead', { path: plan.target.path });
+            if (disk.volumeId !== String(plan.device)) throw new Error('Laufwerk gewechselt');
+            total.freedBytes = Math.max(0, disk.freeBytes - freeBefore);
+            console.log('[Storage] Manuelle Bereinigung', plan.target.name, total.deletedFiles, 'gelöscht, Bytes frei:', freeBefore, '→', disk.freeBytes);
+          } catch (error) {
+            total.error = [total.error, 'Nachmessung fehlgeschlagen: ' + error.message].filter(Boolean).join(' ');
           }
         }
         results.push(total);

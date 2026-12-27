@@ -60,7 +60,13 @@ async function main() {
     assert.equal(partial.deletedFiles, 32);
     assert.equal(partial.freedBytes, 123);
     assert.match(partial.error, /Zeitlimit/);
-    const cleanup = createCleanupPreview({ prisma, directory, now: () => time, io: async (operation, args) => execute(operation, args) });
+    const cleanup = createCleanupPreview({ prisma, directory, settleMs: 0, now: () => time, io: async (operation, args) => execute(operation, args) });
+    const delayed = createCleanupPreview({ prisma, directory, settleMs: 0, io: async operation => {
+      if (operation === 'retentionPreview') return { device: 42, candidates: [{ name: 'old.mp4' }] };
+      if (operation === 'probeRead') return { volumeId: '42', freeBytes: 123 };
+      return { deletedFiles: 1, deletedPaths: ['old.mp4'], freeBefore: 0, freeAfter: 0, skippedFiles: 0 };
+    } });
+    assert.equal((await delayed.execute((await delayed.preview()).token))[0].freedBytes, 123);
     const preview = await cleanup.preview();
     assert.equal(preview.targets[0].files, 1);
     assert.equal(await fs.readFile(old, 'utf8'), 'old');
@@ -72,6 +78,17 @@ async function main() {
     await assert.rejects(cleanup.execute(preview.token));
     await fs.utimes(old, new Date(0), new Date(0));
     const next = await cleanup.preview();
+    const denied = await cleanup.preview();
+    const unlink = syncFs.unlinkSync;
+    try {
+      syncFs.unlinkSync = filename => {
+        if (filename === old) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return unlink(filename);
+      };
+      const [failure] = await cleanup.execute(denied.token);
+      assert.equal(failure.deletedFiles, 0);
+      assert.match(failure.error, /EACCES/);
+    } finally { syncFs.unlinkSync = unlink; }
     const later = path.join(root, 'camera', '2000-01-01_10-00-00.mp4');
     await fs.writeFile(later, 'later'); await fs.utimes(later, new Date(0), new Date(0));
     const removed = await cleanup.execute(next.token);

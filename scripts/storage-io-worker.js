@@ -254,6 +254,7 @@ function execute(operation, args) {
     if (!Array.isArray(args.candidates) || args.candidates.length > 5000) throw new Error('Ungültige Bereinigungsvorschau.');
     const root = fs.realpathSync(target);
     const deletedPaths = [];
+    let deleteError;
     let freedBytes = 0;
     for (const file of args.candidates) {
       try {
@@ -261,10 +262,14 @@ function execute(operation, args) {
         const stat = fs.lstatSync(file.fullPath);
         if (!inside(root, canonical) || !stat.isFile() || stat.ino !== file.ino || stat.size !== file.size || stat.mtimeMs !== file.mtimeMs || Date.now() - stat.mtimeMs < 5 * 60000) continue;
         unlinkFile(file.fullPath); deletedPaths.push(file.fullPath); freedBytes += file.size;
-      } catch {}
+      } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        deleteError = `Löschen von ${file.name} fehlgeschlagen (${error.code || error.message}). Bereinigung gestoppt.`;
+        break;
+      }
     }
     const after = probe(target, false, disk.mount);
-    return { deletedPaths, deletedFiles: deletedPaths.length, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes), skippedFiles: args.candidates.length - deletedPaths.length };
+    return { deletedPaths, deletedFiles: deletedPaths.length, freeBefore: disk.freeBytes, freeAfter: after.freeBytes, error: deleteError, freedBytes: Math.max(0, after.freeBytes - disk.freeBytes), skippedFiles: args.candidates.length - deletedPaths.length };
   }
   if (operation === 'retention') {
     const goalGb = reserveGoal(args, disk);
