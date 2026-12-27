@@ -40,6 +40,8 @@ Neue Aufnahmeziele starten mit 50 GB Puffer. Bestehende Werte bleiben erhalten: 
 
 ## Neu in 0.32.0: Grundriss, Kameravergleich und Wiedergabe
 
+- **Ab 0.35.0:** Unter Bearbeiten einen Pin wählen, Sichtfeld aktivieren und die Blickrichtung einstellen. Die 90°-Kegel sind Orientierungshilfen, keine Erkennungsmaske. Orange pulsiert bei Bewegung, Rot bei einer als Person gekennzeichneten Meldung. Maus kurz über dem Pin halten oder antippen für Livevideo. Mausrad, zwei Finger oder ± zoomen; Ziehen verschiebt den Plan. Die Prozentanzeige setzt den Ausschnitt zurück, Esc beendet die Vollbildansicht.
+
 - **Grundriss → Plan**: JPG, PNG oder WebP bis 50 MB. Ab 0.34.0 liegen Bild und Pins gemeinsam auf dem NVR unter `data/floorplan`. Nach dem Update den Plan zuerst im bisherigen PC-Browser öffnen: Solange noch kein Serverplan existiert, wird der lokale Plan automatisch übernommen. Danach auf anderen Geräten neu laden. Die Ansicht bleibt pro Gerät einstellbar.
 - **Grundriss → Statistik**: 24 Stunden Ereignisse und Offline-Wechsel, Archivgröße und geschätzte Schreibrate aus vorhandenen Dateien. Fehlalarme können unter den jüngsten 100 Ereignissen pro Kamera lokal markiert werden. Kein automatisches Training.
 - **Wiedergabe**: Bis zu vier Kameras auswählen. Die erste gibt die Zeit vor, weitere Kacheln spielen stumm über den direkten Aufnahmestream (Browser-Codec-Unterstützung erforderlich). Beim Ziehen werden Vorschauen im 5-Sekunden-Raster angefordert.

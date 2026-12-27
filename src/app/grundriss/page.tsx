@@ -1,16 +1,17 @@
 "use client";
 
+import { usePlanView } from "./usePlanView";
 import Link from "next/link";
 import { WebRtcPlayer } from "@/components/WebRtcPlayer";
 import { useWallLiveStreams } from "@/components/camera/useWallLiveStreams";
 import { useEffect, useRef, useState } from "react";
-import { MapPinned, ChartColumn, Upload, Video } from "lucide-react";
+import { MapPinned, ChartColumn, Upload, Video, Maximize, Minimize, Scan, Plus, Minus, Fan } from "lucide-react";
 
 type Camera = {
   id: string; ip: string; name: string; online: boolean | null; last: string | null;
-  events?: number; outages?: number; recent?: { id: string; timestamp: string; message: string }[];
+  person?: boolean; events?: number; outages?: number; recent?: { id: string; timestamp: string; message: string }[];
 };
-type Point = { x: number; y: number };
+type Point = { x: number; y: number; angle?: number };
 type Plan = { image: string; pins: Record<string, Point> };
 type Usage = { cameraId: string; bytes: number; last24hBytes: number };
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-700 px-3 text-sm hover:border-cyan-400";
@@ -122,8 +123,21 @@ function Snapshot({id, delay}: {id: string; delay: number}) {
   return src ? <img alt="" src={src} onError={() => setSrc("")} className="absolute inset-0 h-full w-full object-cover"/> : <Video size={18}/>;
 }
 
-function PlanMedia({cameras, mode, select, moving}: {
+function HoverStream({camera}:{camera:Camera}) {
+  const {prepareLiveStream,livePlaybackUrls,liveHlsUrls,liveWhepUrls,liveErrors} = useWallLiveStreams();
+  const {id,name} = camera;
+  useEffect(() => { void prepareLiveStream(id,"sub").catch(()=>{}); },[id,prepareLiveStream]);
+  return <div className="pointer-events-none fixed bottom-5 right-5 z-[2000] w-80 overflow-hidden rounded-xl border border-cyan-400/50 bg-slate-950 shadow-2xl">
+    <div className="px-3 py-2 text-sm"><span className="mr-2 text-cyan-300">LIVE</span>{name}</div>
+    <div className="grid aspect-video place-items-center bg-black text-xs">
+      {livePlaybackUrls[id] ? <WebRtcPlayer title={name} playbackUrl={livePlaybackUrls[id]} whepUrl={liveWhepUrls[id]} hlsUrl={liveHlsUrls[id]} showAudioToggle={false} className="h-full w-full"/> : liveErrors[id] ? "Stream nicht verfügbar" : "Verbinde …"}
+    </div>
+  </div>;
+}
+
+function PlanMedia({cameras, mode, select, moving, hover, scale, fields}: {
   cameras: (Camera & {point: Point})[]; mode: Mode; select: (id: string) => void; moving: (camera: Camera) => unknown;
+  hover: (id:string)=>void; scale:number; fields:boolean;
 }) {
   const {prepareLiveStream, stopLive, livePlaybackUrls, liveWhepUrls, liveHlsUrls, liveErrors} = useWallLiveStreams();
   const [mobile, setMobile] = useState(false);
@@ -145,21 +159,27 @@ function PlanMedia({cameras, mode, select, moving}: {
       list.forEach(stopLive);
     };
   }, [ids, prepareLiveStream, stopLive]);
-  return cameras.map((camera,index) => {
+  return <>
+    {fields && cameras.map(({id,point}) => point.angle !== undefined && <div key={id} aria-hidden="true"
+      className="pointer-events-none absolute aspect-square w-[40%] -translate-x-1/2 -translate-y-1/2 rounded-full"
+      style={{left:point.x+"%",top:point.y+"%",background:"conic-gradient(from "+(point.angle-45)+"deg, #22d3ee88, #22d3ee33 45deg, #22d3ee88 90deg, transparent 90deg)",maskImage:"radial-gradient(closest-side,black 45%,transparent)"}}/>)}
+    {cameras.map((camera,index) => {
     const {id,name} = camera;
     const fallback = mode === "live" && (liveErrors[id] || (mobile && index >= 4));
     const live = mode === "live" && livePlaybackUrls[id];
-    return <div key={id} style={{left:"clamp(var(--half),"+camera.point.x+"%,100% - var(--half))",top:"clamp(23px,"+camera.point.y+"%,100% - 23px)"}}
+    return <div key={id} style={{transform:"translate(-50%,-50%) scale("+1/scale+")",left:"clamp(calc(var(--half) / "+scale+"),"+camera.point.x+"%,100% - var(--half) / "+scale+")",top:"clamp("+30/scale+"px,"+camera.point.y+"%,100% - "+30/scale+"px)"}}
+      onPointerEnter={event=>{if(event.pointerType==="mouse") hover(id);}} onPointerLeave={()=>hover("")}
       className={"absolute grid -translate-x-1/2 -translate-y-1/2 place-items-center overflow-hidden border-2 bg-slate-950 shadow-xl hover:z-20 focus-within:z-20 " +
       (mode === "icons" ? "size-11 rounded-full [--half:22px] " : "h-11 w-[72px] rounded-lg [--half:36px] md:h-[60px] md:w-[104px] md:[--half:52px] ") +
-      (moving(camera) ? "border-amber-300 text-amber-300 ring-4 ring-amber-400/60" : camera.online == null ? "border-slate-400 text-slate-400" : camera.online ? "border-emerald-400 text-emerald-300" : "border-rose-400 text-rose-400")}>
+      (moving(camera) ? camera.person ? "border-red-500 text-red-400 ring-4 ring-red-500/60" : "border-orange-400 text-orange-300 ring-4 ring-orange-400/60" : camera.online == null ? "border-slate-400 text-slate-400" : camera.online ? "border-emerald-400 text-emerald-300" : "border-rose-400 text-rose-400")}>
       {mode === "icons" ? <Video size={20}/> : live ?
         <div className="pointer-events-none absolute inset-0"><WebRtcPlayer title={name} playbackUrl={live} whepUrl={liveWhepUrls[id]} hlsUrl={liveHlsUrls[id]} showAudioToggle={false} className="h-full w-full"/></div>
         : mode === "images" || fallback ? <Snapshot id={id} delay={index * Math.min(300,9000/cameras.length)}/> : <Video size={18}/>}
       {mode !== "icons" && <span className="absolute inset-x-0 bottom-0 truncate bg-black/70 px-1 text-center text-[9px] text-white">{fallback ? "Bild · " : ""}{name}</span>}
+      {!!moving(camera) && <span className={"pointer-events-none absolute inset-0 motion-safe:animate-pulse "+(camera.person?"bg-red-500/50":"bg-orange-400/45")}/>}
       <button aria-label={name} title={name} className="absolute inset-0 z-10 h-full w-full" onClick={event => {event.stopPropagation(); select(id);}}/>
     </div>;
-  });
+  })}</>;
 }
 
 export default function FloorPlan() {
@@ -186,6 +206,26 @@ export default function FloorPlan() {
   const [flags, setFlags] = useState<string[]>([]);
   const [sort, setSort] = useState("events");
   const [now, setNow] = useState(Date.now);
+  const [full,setFull] = useState(false);
+  const [fields,setFields] = useState(true);
+  const [aspect,setAspect] = useState(4/3);
+  const [hovered,setHovered] = useState("");
+  const hoverTimer = useRef<number>();
+  function hover(id:string) {
+    window.clearTimeout(hoverTimer.current);
+    setHovered("");
+    if (id && !editing) hoverTimer.current=window.setTimeout(()=>setHovered(id),500);
+  }
+  useEffect(()=>()=>window.clearTimeout(hoverTimer.current),[]);
+  useEffect(()=>{
+    if (!full) return;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    const escape = (event:KeyboardEvent)=>{if(event.key==="Escape" && !document.querySelector("dialog[open]")) setFull(false);};
+    window.addEventListener("keydown",escape);
+    return ()=>{document.body.style.overflow=overflow; window.removeEventListener("keydown",escape);};
+  },[full]);
+  const {frame,view,suppress,zoom,reset} = usePlanView(String(stats)+String(full)+plan.image);
   const board = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(true);
   const revision = useRef("");
@@ -264,7 +304,8 @@ export default function FloorPlan() {
       setError("Bild konnte nicht geladen werden. Bildformat prüfen.");
     } finally { if (url) URL.revokeObjectURL(url); setBusy(false); }
   }
-  const moving = (camera: Camera) => camera.last && now - Date.parse(camera.last) < 60000 && !stale;
+  const moving = (camera: Camera) => !stale && (camera.person || (camera.last && now - Date.parse(camera.last) < 60000));
+  const preview = rows.find(camera=>camera.id===hovered);
   const current = rows.find(camera => camera.id === selected);
   const comparisons = rows.map(camera => {
     const files = usage.filter(item => item.cameraId === camera.id || item.cameraId === camera.ip);
@@ -274,7 +315,9 @@ export default function FloorPlan() {
     return { camera, bytes, daily, falseCount, known: files.length > 0, events: camera.events || 0, outages: camera.outages || 0 };
   }).sort((first, second) => sort === "name" ? first.camera.name.localeCompare(second.camera.name,"de") :
     second[sort as "events" | "bytes" | "daily" | "outages" | "falseCount"] - first[sort as "events" | "bytes" | "daily" | "outages" | "falseCount"]);
-  return <main className="mx-auto max-w-7xl space-y-1.5 px-2 pt-1 pb-28 text-slate-100">
+  return <main className={full ? "fixed inset-0 z-[1500] bg-slate-950 text-slate-100" : "mx-auto max-w-7xl space-y-1.5 px-2 pt-1 pb-28 text-slate-100"}>
+    {preview && visible && !editing && !current && !stats && <HoverStream key={preview.id} camera={preview}/>}
+    {!full && <>
     <div className="flex flex-wrap items-center justify-between gap-1">
       <h1 className="sr-only">{stats ? "Kameravergleich · 24 Stunden" : "Grundriss"}</h1>
       <div className="flex gap-1">
@@ -292,31 +335,55 @@ export default function FloorPlan() {
       </select>}
       {!stats ? <button className={button+(editing ? active : "")} onClick={() => {select(""); setEditing(!editing);}}>{editing ? "Fertig" : "Bearbeiten"}</button> : <strong>Kameravergleich · 24 h</strong>}
     </div>
+    </>}
     {!stats && !editing && current && <LivePreview camera={current} close={() => select("")}/>}
     {stale && <p role="alert" className="text-amber-300">Kamerastatus nicht aktuell.</p>}
     {error && <p role="alert" className="text-rose-300">{error}</p>}
-    {!stats ? <div className="grid items-start gap-4 lg:grid-cols-[1fr_290px]">
+    {!stats ? <div className={full?"":"grid items-start gap-4 lg:grid-cols-[1fr_290px]"}>
       <section className="flex min-w-0 flex-col gap-2">
-        <div className="order-last flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <div className={full?"hidden":"order-last flex flex-wrap items-center gap-2 text-xs text-slate-300"}>
           <label className={button + " cursor-pointer focus-within:ring"}><Upload size={16}/> {busy ? "Bitte warten …" : "Plan laden · bis 50 MB"}<input disabled={busy} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = "";}}/></label>
           {plan.image && <button disabled={busy} className={button} onClick={() => upload(null)}>Bild entfernen</button>}
-          <span className="text-emerald-300">● Online</span><span className="text-rose-300">● Offline</span><span className="text-amber-300">● Bewegung · 60 s</span>
+          <span className="text-emerald-300">● Online</span><span className="text-rose-300">● Offline</span><span className="text-orange-300">● Bewegung · 60 s</span><span className="text-red-400">● Person</span>
         </div>
+        <div className={full?"grid h-dvh place-items-center":"relative pt-14"}>
+          <div className={(full?"fixed bottom-5 left-1/2 -translate-x-1/2":"absolute right-2 top-2")+" z-30 flex rounded-xl border border-slate-700 bg-slate-950/90 shadow-lg"}>
+            <button className={button} aria-label="Verkleinern" onClick={()=>zoom(0.8)}><Minus size={16}/></button>
+            <button className={button} aria-label="Ansicht zurücksetzen" onClick={reset}><Scan size={16}/>{Math.round(view.scale*100)}%</button>
+            <button className={button} aria-label="Vergrößern" onClick={()=>zoom(1.25)}><Plus size={16}/></button>
+            <button className={button+(fields?active:"")} title="Sichtfelder" aria-label="Sichtfelder" aria-pressed={fields} onClick={()=>setFields(!fields)}><Fan size={16}/></button>
+            {!editing && <button className={button} aria-label={full?"Vollbild verlassen":"Vollbild"} onClick={()=>setFull(!full)}>{full?<Minimize size={16}/>:<Maximize size={16}/>}</button>}
+          </div>
+          <div ref={frame} className="relative select-none overflow-hidden rounded-2xl bg-slate-900"
+            style={{touchAction:"none",width:full?"min(100vw, "+(plan.image?aspect:4/3)*100+"dvh)":"100%"}}
+            onClickCapture={event=>{if(suppress.current && event.detail){event.stopPropagation();event.preventDefault();}}}>
         <div ref={board} onClick={event => {
           if (!editing || busy || !current || !board.current) return;
           const rect = board.current.getBoundingClientRect();
-          save({...plan,pins:{...plan.pins,[current.id]:{x:100*(event.clientX-rect.left)/rect.width,y:100*(event.clientY-rect.top)/rect.height}}});
+          save({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],x:100*(event.clientX-rect.left)/rect.width,y:100*(event.clientY-rect.top)/rect.height}}});
         }} className={"relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 " + (plan.image ? "" : "aspect-[4/3] ") + (editing && current ? " cursor-crosshair" : "")}
-          style={{backgroundImage:"linear-gradient(#33415555 1px,transparent 1px),linear-gradient(90deg,#33415555 1px,transparent 1px)",backgroundSize:"28px 28px"}}>
-          {plan.image && <img alt="Grundriss" draggable={false} src={plan.image} className="block h-auto w-full"/>}
+          style={{transformOrigin:"top left",transform:"translate("+view.x+"px,"+view.y+"px) scale("+view.scale+")",backgroundImage:"linear-gradient(#33415555 1px,transparent 1px),linear-gradient(90deg,#33415555 1px,transparent 1px)",backgroundSize:"28px 28px"}}>
+          {plan.image && <img alt="Grundriss" onLoad={event=>setAspect(event.currentTarget.naturalWidth/event.currentTarget.naturalHeight)} draggable={false} src={plan.image} className="block h-auto w-full"/>}
           {!plan.image && !Object.keys(plan.pins).length && <p className="absolute inset-0 grid place-items-center text-center text-sm text-slate-400">Bild unten laden oder über „Bearbeiten“ Kameras platzieren</p>}
           <PlanMedia cameras={rows.filter(camera => plan.pins[camera.id]).map(camera => ({...camera,point:plan.pins[camera.id]}))}
-            mode={editing || !visible || current ? "icons" : mode} select={select} moving={moving}/>
+            mode={editing || !visible || current ? "icons" : mode} select={id=>{hover("");select(id);}} moving={moving} scale={view.scale} fields={fields} hover={hover}/>
+        </div></div>
         </div>
-        <p className="text-xs text-slate-400">{editing ? "Kamera auswählen, dann zum Platzieren oder Verschieben auf den Plan tippen." : "Pin oder Kameranamen für die Livevorschau antippen."} Bild und Positionen sind auf allen Geräten dieses NVR gemeinsam.</p>
+        <p hidden={full} className="text-xs text-slate-400">{editing ? "Kamera auswählen, dann zum Platzieren oder Verschieben auf den Plan tippen." : "Pin oder Kameranamen für die Livevorschau antippen."} Bild und Positionen sind auf allen Geräten dieses NVR gemeinsam.</p>
       </section>
-      <aside className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-3">
+      <aside hidden={full} className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/80 p-3">
         {editing && current && <div className="space-y-2 border-b border-slate-700 pb-3 text-sm">
+          {plan.pins[current.id] && <div className="space-y-2">
+            <label className="flex items-center gap-2"><input type="checkbox" disabled={busy} checked={plan.pins[current.id].angle!==undefined} onChange={event=>{
+              setFields(true);
+              void save({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],angle:event.target.checked?0:undefined}}});
+            }}/>Sichtfeld · 90°</label>
+            {plan.pins[current.id].angle!==undefined && <label className="block">Blickrichtung · {plan.pins[current.id].angle}°
+              <input aria-label="Blickrichtung" type="range" min="0" max="359" className="block h-10 w-full touch-none accent-cyan-400" disabled={busy} value={plan.pins[current.id].angle}
+                onChange={event=>setPlan({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],angle:Number(event.target.value)}}})}
+                onPointerUp={event=>void save({...plan,pins:{...plan.pins,[current.id]:{...plan.pins[current.id],angle:Number(event.currentTarget.value)}}})} onKeyUp={()=>void save(plan)}/>
+            </label>}
+          </div>}
           <strong>{current.name}</strong><p>{current.last ? "Bewegung: "+new Date(current.last).toLocaleString("de-DE") : "Keine Bewegung gespeichert"}</p>
           <div className="flex flex-wrap gap-2"><Link className={button+active} href={playback(current,current.last || undefined)}>Wiedergabe</Link>
           {plan.pins[current.id] && <button className={button} onClick={() => {const pins={...plan.pins}; delete pins[current.id]; save({...plan,pins});}}>Pin entfernen</button>}

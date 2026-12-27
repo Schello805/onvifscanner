@@ -6,6 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 
 async function main() {
+  const stylesheet = await require('postcss')([require('tailwindcss')('./tailwind.config.ts'), require('autoprefixer')]).process(await fs.readFile('src/app/globals.css','utf8'), {from:'src/app/globals.css'});
   const bundle = await build({
     stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
       import {createRoot} from 'react-dom/client';
@@ -41,10 +42,11 @@ async function main() {
     const fixture = route => {
       const url = new URL(route.request().url());
       if (url.pathname === '/api/nvr/floorplan') return route.continue();
+      if (url.pathname === '/style.css') return route.fulfill({ contentType:'text/css',body:stylesheet.css });
       if (url.pathname === '/app.js') return route.fulfill({ contentType: 'application/javascript', body: bundle.outputFiles[0].text });
       if (url.pathname === '/api/nvr/overview') return route.fulfill({ json: [{id:'one',name:'Garage',online:true,last:new Date().toISOString(),events:1,outages:0,recent:[{id:'motion',timestamp:new Date().toISOString()}]}] });
       if (url.pathname === '/api/nvr/storage') return route.fulfill({json:{targets:[{stats:{cameraUsage:[{cameraId:'one',bytes:1073741824,last24hBytes:1073741824}]}}]}});
-      return route.fulfill({ contentType: 'text/html', body: '<style>section>div:nth-child(2){height:300px}</style><div id="app"></div><script src="/app.js"></script>' });
+      return route.fulfill({ contentType: 'text/html', body: '<link rel="stylesheet" href="/style.css"><div id="app"></div><script src="/app.js"></script>' });
     };
     await page.route(origin+'**',fixture);
     await page.goto(origin);
@@ -106,6 +108,15 @@ async function main() {
     await mode.selectOption('live');
     assert.equal((await liveRequest).postDataJSON().quality, 'sub');
     await mode.selectOption('icons');
+    await page.getByLabel('Vollbild',{exact:true}).click();
+    await page.getByLabel('Vergrößern').click();
+    await page.getByText('125%').waitFor();
+    await page.getByLabel('Vollbild verlassen').click();
+    const pin = page.locator('section button[aria-label="Garage"]');
+    const hoverRequest = page.waitForRequest('**/api/stream/prepare');
+    await pin.hover();
+    await hoverRequest;
+    await page.mouse.move(0,0);
     const stream = page.waitForRequest('**/api/stream/prepare');
     await page.locator('section button[aria-label="Garage"]').click();
     assert.deepEqual((await stream).postDataJSON(), {cameraId:'one',quality:'sub'});
@@ -113,6 +124,8 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.getByText('Bearbeiten',{exact:true}).click();
     await page.locator('section button[aria-label="Garage"]').click();
+    await page.getByRole('checkbox').click();
+    await page.getByLabel('Blickrichtung',{exact:true}).waitFor();
     await page.getByText('Pin entfernen').click();
     await page.locator('section button[aria-label="Garage"]').waitFor({state:'detached'});
     assert.equal(await page.locator('section button[aria-label="Garage"]').count(), 0);

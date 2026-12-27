@@ -37,7 +37,8 @@ export async function PUT(request: Request) {
   try { pins = JSON.parse(raw); } catch { return new Response(null,{status:400}); }
   if (!pins || typeof pins !== "object" || Array.isArray(pins) || !Object.values(pins).every(point =>
     point && typeof point === "object" && "x" in point && "y" in point &&
-    [point.x,point.y].every(value => typeof value === "number" && value >= 0 && value <= 100)
+    [point.x,point.y].every(value => typeof value === "number" && value >= 0 && value <= 100) &&
+    (!("angle" in point) || (typeof point.angle === "number" && point.angle >= 0 && point.angle <= 360))
   )) return new Response(null,{status:400});
   const file = form.get("image");
   if (file && (typeof file === "string" || file.size > 50 * 1024 ** 2 || !["image/jpeg","image/png","image/webp"].includes(file.type))) return new Response(null,{status:400});
