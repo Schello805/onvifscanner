@@ -107,6 +107,8 @@ export default function StorageManagementPage() {
   const [cleaningUpAll, setCleaningUpAll] = useState(false);
   const [cleanupPreview, setCleanupPreview] = useState<CleanupPreview | null>(null);
   const [cleanupExecuting, setCleanupExecuting] = useState(false);
+  const [job, setJob] = useState<{ running: boolean; processed: number; count: number; message?: string; warning?: boolean }>();
+  const statusRequest = useRef(0);
   const [ntfyConfigured, setNtfyConfigured] = useState(false);
   const [autoCleanupEnabled, setAutoCleanupEnabled] = useState<boolean | null>(null);
   const [savingAlerts, setSavingAlerts] = useState<string | null>(null);
@@ -209,9 +211,12 @@ export default function StorageManagementPage() {
   }, []);
 
   const fetchRetentionStatus = useCallback(async () => {
+    const request = ++statusRequest.current;
     try {
       const res = await fetch("/api/nvr/storage/cleanup", { cache: "no-store" });
       const data = await res.json();
+      if (request !== statusRequest.current || !data.ok) return;
+      setJob(data.job);
       if (data.ok && data.status) {
         setRetentionStatus(data.status);
       }
@@ -223,6 +228,15 @@ export default function StorageManagementPage() {
     fetchDiscoveredVolumes();
     fetchRetentionStatus();
   }, [fetchTargets, fetchDiscoveredVolumes, fetchRetentionStatus]);
+
+  useEffect(() => {
+    if (!job?.running) {
+      if (job?.message) void fetchTargets();
+      return;
+    }
+    const timer = window.setInterval(() => { if (!document.hidden) void fetchRetentionStatus(); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [job?.running, job?.message, fetchTargets, fetchRetentionStatus]);
 
   useEffect(() => {
     const refresh = () => { if (!document.hidden) { void fetchTargets(); void fetchRetentionStatus(); } };
@@ -532,23 +546,10 @@ export default function StorageManagementPage() {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Bereinigung fehlgeschlagen.');
-      if (data.warning) toast.warning(data.warning);
-      const failures = (data.results || []).filter((item: { error?: string }) => item.error);
-      if (failures.length) toast.error(failures.map((item: { name: string; error: string }) => `${item.name}: ${item.error}`).join(' · '));
-      if (data.ok && data.status) {
-        setRetentionStatus(data.status);
-        const del = data.status.totalDeletedFiles || 0;
-        const freed = data.status.totalFreedBytes || 0;
-        if (del > 0 && freed === 0) {
-          toast.warning(`${del} Clips gelöscht, aber kein messbarer Platzgewinn. Vor weiterer Bereinigung Snapshots und Speicherpool prüfen.`);
-        } else if (del > 0) {
-          toast.success(`Bereinigung abgeschlossen: ${del} alte Clips gelöscht (${formatBytes(freed)} freigegeben).`);
-        } else if (!failures.length) {
-          toast.info("Keine Dateien gelöscht. Inzwischen geänderte oder entfernte Clips werden übersprungen.");
-        }
-      }
+      ++statusRequest.current;
+      setJob(data.job);
       setCleanupPreview(null);
-      void fetchTargets();
+      toast.info("Bereinigung gestartet. Du kannst die App schließen.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -633,6 +634,11 @@ export default function StorageManagementPage() {
       {/* Automatische Bereinigungs-Strategie & Schutz-Wächter Banner */}
       {refreshError && <p role="status" className="rounded-xl border border-amber-500/30 p-3 text-sm text-amber-200">Speicherstatus derzeit nicht aktuell. Vorherige Daten bleiben sichtbar; erneut prüfen.</p>}
       {!loading && <StorageOverview targets={targets} />}
+      {job && <div role="status" className={`rounded-xl border p-4 text-sm ${job.warning ? "border-amber-800 text-amber-200" : "border-cyan-900 text-cyan-200"}`}>
+        {job.running ? <>Bereinigung läuft im Hintergrund · {job.processed} von {job.count} Clips geprüft
+          <progress className="mt-2 block h-2 w-full accent-cyan-400" value={job.processed} max={job.count || 1} />
+        </> : job.message}
+      </div>}
       <details className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
         <summary className="min-h-11 cursor-pointer text-sm font-semibold text-slate-200">Aufbewahrung & automatische Bereinigung</summary>
         <div className="pt-4">
@@ -655,7 +661,7 @@ export default function StorageManagementPage() {
 
           <button
             type="button"
-            disabled={cleaningUpAll}
+            disabled={cleaningUpAll || cleanupExecuting || job?.running}
             onClick={handleTriggerAllCleanup}
             className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 active:scale-95 transition-all shrink-0 disabled:opacity-50"
             title="Löst sofort die Bereinigungsregeln für alle Speichermedien aus"
@@ -952,7 +958,7 @@ export default function StorageManagementPage() {
                     )}
                     <button
                       onClick={() => handleTriggerCleanup(target.id)}
-                      disabled={cleaningUpAll || cleanupExecuting || !target.enabled || !stats.isOnline}
+                      disabled={cleaningUpAll || cleanupExecuting || job?.running || !target.enabled || !stats.isOnline}
                       className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 active:scale-95 transition-all"
                       title="Zeigt betroffene Clips, ohne sie zu löschen"
                     >

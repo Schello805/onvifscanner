@@ -25,7 +25,7 @@ function createCleanupPreview({ prisma, io = runStorageIO, directory = process.c
     await fs.writeFile(path.join(root, token + '.json'), JSON.stringify({ expiresAt, plans }), { flag: 'wx', mode: 0o600 });
     return { token, expiresAt, targets: plans.map(plan => ({ targetId: plan.target.id, name: plan.target.name, files: plan.candidates.length, bytes: plan.freedBytes, examples: plan.candidates.slice(0, 20).map(file => ({ name: file.name, cameraId: file.cameraId, bytes: file.size, reason: file.reason })) })) };
   };
-  const execute = async token => {
+  const prepare = async token => {
     if (!/^[\da-f-]{36}$/.test(token || '')) throw new Error('Gültige Bereinigungsvorschau erforderlich.');
     const filename = path.join(root, token + '.json');
     if ((await fs.stat(filename)).size > 2000000) throw new Error('Ungültige Vorschaugröße.');
@@ -37,7 +37,13 @@ function createCleanupPreview({ prisma, io = runStorageIO, directory = process.c
     }
     const running = filename + '.running';
     await fs.rename(filename, running);
+    return onProgress => run(saved, running, onProgress);
+  };
+  const run = async (saved, running, onProgress) => {
     const results = [];
+    let processed = 0;
+    const count = saved.plans.reduce((sum, plan) => sum + plan.candidates.length, 0);
+    onProgress?.(processed, count);
     try {
       for (const plan of saved.plans) {
         const total = { targetId: plan.target.id, name: plan.target.name, deletedFiles: 0, freedBytes: 0, skippedFiles: 0 };
@@ -52,6 +58,8 @@ function createCleanupPreview({ prisma, io = runStorageIO, directory = process.c
           total.deletedFiles += result.deletedFiles;
           total.freedBytes += result.freedBytes;
           total.skippedFiles += result.skippedFiles;
+          processed += result.deletedFiles + result.skippedFiles;
+          onProgress?.(processed, count);
           if (!result.deletedPaths.length) continue;
           try {
             await prisma.motionRecording.updateMany({ where: { filePath: { in: result.deletedPaths } }, data: { status: 'deleted', filePath: null } });
@@ -65,6 +73,6 @@ function createCleanupPreview({ prisma, io = runStorageIO, directory = process.c
     } finally { await fs.unlink(running).catch(() => undefined); }
     return results;
   };
-  return { preview, execute };
+  return { preview, prepare, execute: async token => (await prepare(token))() };
 }
 module.exports = { createCleanupPreview };

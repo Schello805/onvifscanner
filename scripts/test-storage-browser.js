@@ -40,7 +40,7 @@ async function main() {
           actions.push(data.action);
           cleanupPaths.push(url.pathname);
           if (data.action === 'preview') { response.end(JSON.stringify({ ok: true, preview: { token: 'test-token', expiresAt: Date.now() + 300000, targets: [{ targetId: 'one', name: 'NVR', files: 2, bytes: 2 * 1024 ** 3, examples: [{ name: 'old.mp4', cameraId: 'camera', bytes: 1024, reason: 'age' }] }] } })); return; }
-          response.end(JSON.stringify({ ok: true, status: { lastRun: new Date().toISOString(), totalDeletedFiles: 2, totalFreedBytes: 2 * 1024 ** 3, results: [] }, results: [{ targetId: 'one', name: 'NVR', deletedFiles: 2, freedBytes: 2 * 1024 ** 3 }] })); return;
+          response.end(JSON.stringify({ ok: true, job: { running: true, processed: 1, count: 2 } })); return;
         }
         response.end('{}'); return;
       }
@@ -83,6 +83,7 @@ async function main() {
     await page.getByRole('button', { name: 'Bereinigungsvorschau', exact: true }).first().click();
     await page.getByRole('button', { name: '2 Clips endgültig löschen', exact: true }).click();
     await page.getByRole('dialog', { name: 'Bereinigungsvorschau' }).waitFor({ state: 'hidden' });
+    await page.getByText(/Bereinigung läuft im Hintergrund · 1 von 2/).waitFor();
     assert.deepEqual(actions, ['preview', 'preview', 'execute']);
     assert.deepEqual(cleanupPaths, ['/api/nvr/storage/cleanup/preview', '/api/nvr/storage/cleanup/preview', '/api/nvr/storage/cleanup/confirm']);
     Object.assign(target.stats, {freeBytes:0,usagePercent:100,writable:false,writeError:'ENOSPC',archiveKnown:true});
