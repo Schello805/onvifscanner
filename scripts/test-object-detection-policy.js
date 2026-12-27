@@ -57,4 +57,22 @@ const personDetections = relevantDetections(walkingPersonResult, { objectDetecti
 assert.equal(personDetections.length, 1);
 assert.equal(personDetections[0].className, 'person');
 
-console.log('Object detection policy tests passed.');
+async function checkAlerts() {
+  const { confirmMotionAlert } = require('./object-detection-policy');
+  const image = Buffer.from('snapshot');
+  const settings = { objectDetectionClasses: '["person","animal","vehicle"]', objectMinConfidence: 70 };
+  const confirm = (predictions, evidence = relevantMotion, mask = []) => confirmMotionAlert({
+    detect: async () => ({ ...result, predictions }),
+  }, image, settings, mask, evidence);
+  assert.equal(await confirm([]), null);
+  assert.equal(await confirm(result.predictions, sparseMotion), null);
+  assert.equal(await confirm(result.predictions, relevantMotion, [{x:0,y:0,width:1,height:1}]), null);
+  for (const className of ['cat', 'car', 'person']) {
+    const prediction = { ...result.predictions[0], className };
+    assert.deepEqual((await confirm([prediction])).classes, [className]);
+    assert.equal(await confirm([{ ...prediction, score: 0.6 }]), null);
+  }
+  assert.equal(await confirm([{ ...result.predictions[0], className: 'train' }]), null);
+  assert.equal(await confirmMotionAlert({}, null, settings, [], relevantMotion), null);
+}
+checkAlerts().then(() => console.log('Object detection policy tests passed.'));

@@ -20,8 +20,7 @@ const { matchKnownPersons } = require('./face-recognizer');
 const { isMotionScheduleActive } = require('./motion-schedule');
 const { effectiveRecordingMode } = require('./recording-policy');
 const {
-  relevantDetections,
-  objectDetectionMessage,
+  confirmMotionAlert,
 } = require('./object-detection-policy');
 const {
   annotateDetectedObjects,
@@ -46,7 +45,6 @@ const appPort = process.env.PORT || '3000';
 const appBaseUrl = `http://127.0.0.1:${appPort}`;
 const thumbnailBaseUrl = process.env.MONITOR_THUMBNAIL_BASE_URL || appBaseUrl;
 const motionDetectionEnabled = process.env.ENABLE_MOTION_DETECTION !== 'false';
-const objectDetectionEnabled = false;
 const motionDetectionIntervalMs = Math.max(3_000, Number(process.env.MOTION_DETECTION_INTERVAL_MS) || 5_000);
 const motionDetectionConcurrency = Math.max(1, Math.min(4, Number(process.env.MOTION_DETECTION_CONCURRENCY) || 2));
 const motionPixelThreshold = Math.max(8, Math.min(80, Number(process.env.MOTION_PIXEL_THRESHOLD) || 18));
@@ -472,6 +470,24 @@ async function getCachedGlobalSettings() {
   return cachedGlobalSettings;
 }
 
+async function notifyConfirmedMotion(cam, alarmId, image, ignoreRegions, evidence) {
+  const alert = await confirmMotionAlert(objectDetector, image, cam, ignoreRegions, evidence);
+  if (!alert) return;
+  const current = await prisma.camera.findUnique({ where: { id: cam.id } });
+  if (!current?.notificationsEnabled || !current.objectDetectionEnabled ||
+      current.objectDetectionClasses !== cam.objectDetectionClasses ||
+      current.objectMinConfidence !== cam.objectMinConfidence ||
+      current.motionIgnoreRegions !== cam.motionIgnoreRegions) return;
+  await prisma.alarmLog.update({
+    where: { id: alarmId },
+    data: { message: alert.message, objectClasses: JSON.stringify(alert.classes) },
+  });
+  const annotated = await annotateDetectedObjects(image, alert.detections, {
+    sourceWidth: alert.sourceWidth, sourceHeight: alert.sourceHeight, ignoreRegions,
+  });
+  await sendCameraNotification(prisma, current, alert.message, { imageBuffer: annotated, contentType: 'image/jpeg' });
+}
+
 async function detectCameraMotion(cam) {
   const decision = (outcome, reason, detail, metrics = {}) => recordMotionDecision(cam, { outcome, reason, detail, ...metrics });
   if (cam.status && !cam.status.isOnline) {
@@ -801,7 +817,15 @@ async function detectCameraMotion(cam) {
       },
     });
     decision('accepted', 'confirmed', 'Schwellen und Bestätigungsregel erfüllt; Ereignis gespeichert.', { ...metrics, confirmations: confirmationCount, requiredConfirmations, imageUrl: snapshotUrl || undefined, bbox: motionBbox, maskCount: ignoreRegions.length });
-    if (cam.notificationsEnabled) {
+    if (cam.notificationsEnabled && cam.objectDetectionEnabled) {
+      if (eventImage) {
+        void notifyConfirmedMotion(cam, alarmId, eventImage, ignoreRegions, {
+          width: info.width, height: info.height, changedPixels: changedPixelMap,
+        }).catch(error => console.warn('[Objektfilter]', cam.name, error.message));
+      } else {
+        console.warn('[Objektfilter]', cam.name, 'Kein Analysebild verfügbar; keine Push-Meldung.');
+      }
+    } else if (cam.notificationsEnabled) {
       await sendCameraNotification(
         prisma,
         cam,

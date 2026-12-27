@@ -106,7 +106,22 @@ function objectDetectionMessage(detections) {
   return `${labels.join(', ')} erkannt (lokale KI)`;
 }
 
+async function confirmMotionAlert(detector, image, camera, ignoreRegions, evidence) {
+  if (!image?.length || !evidence?.changedPixels?.length) return null;
+  const threshold = Math.max(20, Math.min(95, Number(camera.objectMinConfidence) || 70)) / 100;
+  const result = await detector.detect(image, threshold);
+  const detections = relevantDetections(result, camera, ignoreRegions, evidence)
+    .filter(item => item.score >= threshold);
+  if (!detections.length) return null;
+  return {
+    message: objectDetectionMessage(detections),
+    classes: [...new Set(detections.map(item => item.className))],
+    detections, sourceWidth: result.width, sourceHeight: result.height,
+  };
+}
+
 module.exports = {
+  confirmMotionAlert,
   objectClassGroups,
   objectClassLabels,
   parseObjectGroups,

@@ -781,7 +781,7 @@ export function CameraEditModal({
                     <div className="min-w-0">
                       <div className="font-semibold text-slate-200 text-sm">Bewegung & Pflanzen-Maske</div>
                       <p className="text-[11px] text-slate-400 truncate">
-                        {(editDraft.motionIgnoreRegions?.length || 0) > 0
+                        {editDraft.objectDetectionEnabled ? "Lokaler Objektfilter" : (editDraft.motionIgnoreRegions?.length || 0) > 0
                           ? `Server-Analyse mit Maske (${editDraft.motionIgnoreRegions?.length} Bereiche)`
                           : camera.motionEventSource === "onvif" && camera.motionEventState === "active"
                             ? "ONVIF Kamera-Events (0 % Server-CPU)"
@@ -840,6 +840,33 @@ export function CameraEditModal({
                       />
                     </label>
 
+                    {editDraft.notificationsEnabled && <div className="space-y-3 rounded-xl border border-cyan-800/60 bg-cyan-950/20 p-3 text-xs">
+                      <label className="flex min-h-11 cursor-pointer items-center gap-3 font-semibold text-cyan-100">
+                        <input type="checkbox" className="size-5 shrink-0 accent-cyan-400" checked={!!editDraft.objectDetectionEnabled}
+                          onChange={event=>onUpdateDraft({...editDraft,objectDetectionEnabled:event.target.checked,
+                            objectDetectionClasses:editDraft.objectDetectionClasses?.length ? editDraft.objectDetectionClasses : ["person","vehicle","animal"]})}/>
+                        Nur bestätigte Objekte melden
+                      </label>
+                      <p className="text-slate-300">Die lokale KI prüft Bewegungen vor dem Versand. Ohne Treffer oder bei Überlastung bleibt der Push aus. Aufnahmen und Bewegungsprotokoll bleiben aktiv.</p>
+                      {editDraft.objectDetectionEnabled && <>
+                        <div className="flex flex-wrap gap-2">
+                          {Object.entries({person:"Menschen",vehicle:"Fahrzeuge",animal:"Tiere"}).map(([group,label])=>{
+                            const groups = editDraft.objectDetectionClasses || [];
+                            const checked = groups.includes(group);
+                            return <button key={group} type="button" aria-pressed={checked} disabled={checked && groups.length===1}
+                              className={"min-h-11 flex-1 rounded-lg border px-3 "+(checked?"border-cyan-400 bg-cyan-400/15 text-cyan-100":"border-slate-600 text-slate-400")}
+                              onClick={()=>onUpdateDraft({...editDraft,objectDetectionClasses:checked?groups.filter(value=>value!==group):[...groups,group]})}>
+                              {checked?"✓ ":""}{label}
+                            </button>;
+                          })}
+                        </div>
+                        <label className="block text-slate-200">Mindestkonfidenz · {editDraft.objectMinConfidence ?? 55} %
+                          <input type="range" min="20" max="95" step="1" className="block h-11 w-full touch-none accent-cyan-400"
+                            value={editDraft.objectMinConfidence ?? 55} onChange={event=>onUpdateDraft({...editDraft,objectMinConfidence:event.target.valueAsNumber})}/>
+                        </label>
+                        <p className="text-slate-400">Höhere Werte reduzieren Fehlalarme, können aber kleine oder dunkle Objekte ausschließen. Benötigt zusätzliche CPU und RAM.</p>
+                      </>}
+                    </div>}
                     {editDraft.notificationsEnabled && (
                       <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 flex items-center justify-between gap-3">
                         <div>
