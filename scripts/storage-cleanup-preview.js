@@ -23,7 +23,7 @@ function createCleanupPreview({ prisma, io = runStorageIO, directory = process.c
     const token = randomUUID();
     const expiresAt = now() + 5 * 60000;
     await fs.writeFile(path.join(root, token + '.json'), JSON.stringify({ expiresAt, plans }), { flag: 'wx', mode: 0o600 });
-    return { token, expiresAt, targets: plans.map(plan => ({ targetId: plan.target.id, name: plan.target.name, files: plan.candidates.length, bytes: plan.freedBytes, examples: plan.candidates.slice(0, 20).map(file => ({ name: file.name, cameraId: file.cameraId, bytes: file.size, reason: file.reason })) })) };
+    return { token, expiresAt, targets: plans.map(plan => ({ targetId: plan.target.id, name: plan.target.name, outlook: plan.outlook, files: plan.candidates.length, bytes: plan.freedBytes, examples: plan.candidates.slice(0, 20).map(file => ({ name: file.name, cameraId: file.cameraId, bytes: file.size, reason: file.reason })) })) };
   };
   const prepare = async token => {
     if (!/^[\da-f-]{36}$/.test(token || '')) throw new Error('Gültige Bereinigungsvorschau erforderlich.');

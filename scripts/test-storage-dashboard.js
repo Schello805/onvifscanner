@@ -113,6 +113,10 @@ async function main() {
     assert.equal(metadataResult[0].deletedFiles, 1);
     assert.match(metadataResult[0].error, /Metadaten/);
     prisma.motionRecording.updateMany = updateMetadata;
+    const empty = await cleanup.preview();
+    assert.equal(empty.targets[0].files, 0);
+    assert.equal(empty.targets[0].outlook.oldest[0].name, path.basename(recent));
+    assert.equal((await cleanup.execute(empty.token))[0].deletedFiles, 0);
     const recentStat = await fs.stat(recent);
     const gib = 1024 ** 3;
     let clock = 0;

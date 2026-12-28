@@ -112,6 +112,14 @@ function unlinkFile(filename) {
   }
 }
 
+function archiveRate(files) {
+  const size = files.reduce((total, file) => total + file.size, 0);
+  const oldest = files.reduce((time, file) => Math.min(time, file.mtimeMs), Infinity);
+  const newest = files.reduce((time, file) => Math.max(time, file.mtimeMs), 0);
+  const span = files.length ? Math.max(0.25, (newest - oldest) / 86400000) : 0;
+  return { size, daily: span ? Math.round(size / span) : 0, newest };
+}
+
 function reserveGoal(args, disk) {
   const start = args.minFreeSpaceGb || 0;
   const capacity = disk.totalBytes / 1024 ** 3;
@@ -230,11 +238,7 @@ function execute(operation, args) {
   }
   if (operation === 'stats') {
     const files = inventory(target, { recursive: true });
-    const size = files.reduce((total, file) => total + file.size, 0);
-    const oldest = files.reduce((time, file) => Math.min(time, file.mtimeMs), Infinity);
-    const newest = files.reduce((time, file) => Math.max(time, file.mtimeMs), 0);
-    const span = files.length ? Math.max(0.25, (newest - oldest) / 86400000) : 0;
-    const daily = span ? Math.round(size / span) : 0;
+    const {size, daily} = archiveRate(files);
     const cameras = new Map();
     for (const file of files) {
       const camera = cameras.get(file.cameraId) || { cameraId: file.cameraId, bytes: 0, files: 0, last24hBytes: 0 };
@@ -245,7 +249,20 @@ function execute(operation, args) {
     return { ...disk, archiveKnown: true, cameraUsage: [...cameras.values()].sort((first, second) => second.last24hBytes - first.last24hBytes), recordingsCount: files.length, recordingsSizeBytes: size, estimatedDailyBytes: daily, estimatedDaysRemaining: daily && disk.freeBytes ? Math.max(1, Math.floor(disk.freeBytes / daily)) : null };
   }
   if (operation === 'retentionPreview') {
-    const selected = retentionPlan(inventory(target, { recursive: true }), { ...args, goalGb: reserveGoal(args, disk) }, disk.freeBytes);
+    const files = inventory(target, { recursive: true });
+    const selected = retentionPlan(files, { ...args, goalGb: reserveGoal(args, disk) }, disk.freeBytes);
+    if (!selected.length) {
+      const {daily, newest} = archiveRate(files);
+      const oldest = files.sort((first, second) => first.mtimeMs - second.mtimeMs).slice(0, 3);
+      return {
+        device: fs.statSync(target).dev, candidates: [], freedBytes: 0,
+        outlook: {
+          free: disk.freeBytes, threshold: (args.minFreeSpaceGb || 0) * 1024 ** 3,
+          days: args.maxDays || 0, daily: Date.now() - newest < 86400000 ? daily : 0,
+          oldest: oldest.map(({name,cameraId,size,mtimeMs}) => ({name,cameraId,size,mtimeMs})),
+        },
+      };
+    }
     if (selected.length > 5000) throw new Error('Mehr als 5000 betroffene Clips. Aufbewahrungsregeln enger wählen und erneut prüfen.');
     return { device: fs.statSync(target).dev, candidates: selected.map(file => ({ ...file, ino: fs.lstatSync(file.fullPath).ino })), freedBytes: selected.reduce((sum, file) => sum + file.size, 0) };
   }

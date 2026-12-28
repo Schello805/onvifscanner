@@ -992,7 +992,7 @@ export default function StorageManagementPage() {
       )}
 
       {/* Add Storage Modal */}
-      {cleanupPreview && <CleanupPreviewModal preview={cleanupPreview} busy={cleanupExecuting} onClose={() => setCleanupPreview(null)} onConfirm={() => void confirmCleanup()} />}
+      {cleanupPreview && <CleanupPreviewModal preview={cleanupPreview} automatic={autoCleanupEnabled} busy={cleanupExecuting} onClose={() => setCleanupPreview(null)} onConfirm={() => void confirmCleanup()} />}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
           <div className="relative w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">

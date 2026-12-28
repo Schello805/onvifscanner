@@ -32,13 +32,20 @@ async function main() {
         if (url.pathname === '/api/nvr/storage') {
           if (request.method === 'PATCH') { target.alertsEnabled = data.alertsEnabled; response.end('{"ok":true}'); return; }
           response.statusCode = failed ? 503 : 200;
-          response.end(JSON.stringify({ targets, ntfyConfigured: true, autoCleanupEnabled: false })); return;
+          response.end(JSON.stringify({ targets, ntfyConfigured: true, autoCleanupEnabled: true })); return;
         }
         if (url.pathname === '/api/nvr/storage/discover') { response.end('{"volumes":[]}'); return; }
         if (url.pathname.startsWith('/api/nvr/storage/cleanup')) {
           if (request.method === 'GET') { response.end('{"ok":true,"status":{"lastRun":null,"totalDeletedFiles":0,"totalFreedBytes":0,"results":[]}}'); return; }
           actions.push(data.action);
           cleanupPaths.push(url.pathname);
+          if (actions.length === 1) {
+            const gib = 1024 ** 3;
+            const outlook = { free:55.6*gib, threshold:50*gib, days:14, daily:202.5*gib,
+              oldest:[{name:'upcoming.mp4',cameraId:'camera',size:gib,mtimeMs:now-86400000}] };
+            response.end(JSON.stringify({ok:true,preview:{targets:[{name:'NVR',targetId:'one',files:0,bytes:0,examples:[],outlook}]}}));
+            return;
+          }
           if (data.action === 'preview') { response.end(JSON.stringify({ ok: true, preview: { token: 'test-token', expiresAt: Date.now() + 300000, targets: [{ targetId: 'one', name: 'NVR', files: 2, bytes: 2 * 1024 ** 3, examples: [{ name: 'old.mp4', cameraId: 'camera', bytes: 1024, reason: 'age' }] }] } })); return; }
           response.end(JSON.stringify({ ok: true, job: { running: true, processed: 1, count: 2 } })); return;
         }
@@ -78,7 +85,12 @@ async function main() {
     await page.getByRole('dialog', { name: 'Bereinigungsvorschau' }).waitFor();
     assert.deepEqual(actions, ['preview']);
     assert.equal(await page.evaluate(() => document.body.style.position), 'fixed');
-    await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByText(/5.6 GB bis zur Löschschwelle/).waitFor();
+    await dialog.getByText('40 Min.').waitFor();
+    await dialog.getByText('upcoming.mp4').waitFor();
+    assert.equal(await dialog.getByRole('button').count(),1);
+    await dialog.getByRole('button', { name: 'Schließen', exact: true }).click();
     assert.notEqual(await page.evaluate(() => document.body.style.position), 'fixed');
     await page.getByRole('button', { name: 'Bereinigungsvorschau', exact: true }).first().click();
     await page.getByRole('button', { name: '2 Clips endgültig löschen', exact: true }).click();
