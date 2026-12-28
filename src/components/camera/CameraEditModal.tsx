@@ -684,6 +684,16 @@ export function CameraEditModal({
                             </select>
                           </label>
 
+                          {editDraft.recordMode === "motion_events" && <>
+                            <label className="grid gap-1">Vorlauf · {editDraft.motionPreRollSeconds ?? 10} s
+                              <input className="h-10 w-full touch-none accent-cyan-400" type="range" min="0" max="60" value={editDraft.motionPreRollSeconds ?? 10}
+                                onChange={event=>onUpdateDraft({...editDraft,motionPreRollSeconds:event.target.valueAsNumber})}/>
+                            </label>
+                            <label className="grid gap-1">Nachlauf ab letzter Bewegung · {editDraft.motionPostRollSeconds ?? 30} s
+                              <input className="h-10 w-full touch-none accent-cyan-400" type="range" min="5" max="300" value={editDraft.motionPostRollSeconds ?? 30}
+                                onChange={event=>onUpdateDraft({...editDraft,motionPostRollSeconds:event.target.valueAsNumber})}/>
+                            </label>
+                          </>}
                           {recordingModeUsesContinuous(editDraft.recordMode) && (
                             <label className="grid gap-1">
                               <span className="text-slate-300 text-[11px] font-medium">Segmentlänge:</span>

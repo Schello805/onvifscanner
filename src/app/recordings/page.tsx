@@ -688,7 +688,7 @@ export default function RecordingsConfigPage() {
                         {cam.recordEnabled && (
                           <span className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold shadow-sm ${isRecordingNow ? "border-rose-500/50 bg-rose-500/25 text-rose-200 animate-pulse" : "border-slate-600 bg-slate-800 text-slate-400"}`}>
                             <span className={`h-1.5 w-1.5 rounded-full ${isRecordingNow ? "bg-rose-500" : "bg-slate-500"}`}></span>
-                            {effectiveMode === "continuous" ? "REC" : "ZEITPAUSE"}
+                            {effectiveMode === "continuous" ? "REC" : effectiveMode === "motion" ? "BEWEGUNG" : "ZEITPAUSE"}
                           </span>
                         )}
                         <span

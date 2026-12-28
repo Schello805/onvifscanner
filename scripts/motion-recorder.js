@@ -8,7 +8,7 @@ const { uploadClipToOffsite } = require('./offsite-backup');
 const { getFfmpegHwaccelArgs } = require('./ffmpeg-hwaccel');
 
 const execFileAsync = promisify(execFile);
-const BUFFER_SEGMENT_SECONDS = Math.max(3, Number(process.env.MOTION_BUFFER_SEGMENT_SECONDS) || 5);
+const { BUFFER_SEGMENT_SECONDS, motionBufferRoot, motionBufferDirectory, motionBufferRecordPattern } = require('./motion-paths');
 const PROCESS_INTERVAL_MS = Math.max(2_000, Number(process.env.MOTION_RECORDER_INTERVAL_MS) || 4_000);
 const FINALIZE_GRACE_MS = 1_500;
 const MERGE_GRACE_MS = (BUFFER_SEGMENT_SECONDS + 5) * 1000;
@@ -29,6 +29,9 @@ class MotionRecorder {
     this.processing = false;
     this.lastEventAt = new Date(Date.now() - 10 * 60_000);
     this.seenEventIds = new Set();
+    this.lastPulse = new Map();
+    this.startedAt = Date.now();
+    this.merging = null;
   }
 
   start() {
@@ -52,6 +55,7 @@ class MotionRecorder {
       const queryStartedAt = new Date();
       const [motionCameras, unfinishedRecordings, defaultStorage, events] = await Promise.all([
         this.prisma.camera.findMany({
+          where: { recordMode: 'motion_events' },
           include: { storageTarget: true },
         }),
         this.prisma.motionRecording.findMany({
@@ -64,7 +68,8 @@ class MotionRecorder {
           select: { path: true },
         }),
         this.prisma.alarmLog.findMany({
-          where: { timestamp: { gte: new Date(this.lastEventAt.getTime() - 30_000) } },
+          where: { motionRecordingId: null, camera: { recordMode: 'motion_events' }, timestamp: { gte: new Date(this.lastEventAt.getTime() - 30_000) } },
+          select: { id: true, timestamp: true, cameraId: true },
           orderBy: { timestamp: 'asc' },
           take: 500,
         }),
@@ -73,6 +78,7 @@ class MotionRecorder {
       const camerasById = new Map(motionCameras
         .filter((camera) => effectiveRecordingMode(camera) === 'motion')
         .map((camera) => [camera.id, camera]));
+      for (const id of this.lastPulse.keys()) if (!camerasById.has(id)) this.lastPulse.delete(id);
       for (const recording of unfinishedRecordings) {
         if (!camerasById.has(recording.cameraId)) camerasById.set(recording.cameraId, recording.camera);
       }
@@ -84,10 +90,17 @@ class MotionRecorder {
         await this.registerEvent(camera, event);
         this.seenEventIds.add(event.id);
       }
+      for (const camera of camerasById.values()) {
+        await this.registerPulse(camera, queryStartedAt);
+      }
 
-      this.lastEventAt = queryStartedAt;
+      this.lastEventAt = events.length === 500 ? events[499].timestamp : queryStartedAt;
       if (this.seenEventIds.size > 2_000) this.seenEventIds.clear();
 
+      if (!camerasById.size) {
+        await this.cleanupInactiveBuffers(new Set());
+        return;
+      }
       const activeRecordings = await this.prisma.motionRecording.findMany({
         where: { status: { in: ['buffering', 'merging'] } },
         orderBy: { startedAt: 'asc' },
@@ -100,7 +113,11 @@ class MotionRecorder {
       }
 
       for (const camera of camerasById.values()) {
-        await this.processCamera(camera, defaultStorage?.path, recordingsByCamera.get(camera.id) || []);
+        try {
+          await this.processCamera(camera, defaultStorage?.path, recordingsByCamera.get(camera.id) || []);
+        } catch (error) {
+          console.error('[Motion Recorder]', camera.name, error.message);
+        }
       }
       await this.cleanupInactiveBuffers(new Set(camerasById.keys()));
     } catch (error) {
@@ -108,6 +125,16 @@ class MotionRecorder {
     } finally {
       this.processing = false;
     }
+  }
+
+  async registerPulse(camera, now) {
+    const timestamp = camera.motionEventLastSeen;
+    if (!timestamp || effectiveRecordingMode(camera, timestamp) !== 'motion') return;
+    const stamp = timestamp.getTime();
+    if (stamp < this.startedAt || stamp <= (this.lastPulse.get(camera.id) || 0) || stamp > now.getTime() ||
+        now - stamp > Math.max(30000, (camera.motionPostRollSeconds ?? 30) * 1000 + MERGE_GRACE_MS)) return;
+    await this.registerEvent(camera, { timestamp });
+    this.lastPulse.set(camera.id, stamp);
   }
 
   async registerEvent(camera, event) {
@@ -126,6 +153,7 @@ class MotionRecorder {
     });
 
     if (recording) {
+      if (recording.startedAt <= startedAt && recording.endedAt >= endedAt && !event.id) return;
       recording = await this.prisma.motionRecording.update({
         where: { id: recording.id },
         data: {
@@ -139,7 +167,7 @@ class MotionRecorder {
       });
     }
 
-    await this.prisma.alarmLog.update({
+    if (event.id) await this.prisma.alarmLog.update({
       where: { id: event.id },
       data: { motionRecordingId: recording.id },
     });
@@ -147,12 +175,12 @@ class MotionRecorder {
 
   async processCamera(camera, defaultStoragePath, recordings) {
     const bufferDir = motionBufferDirectory(camera.id);
-    const files = fs.existsSync(bufferDir) ? await this.listVideoFiles(bufferDir) : [];
+    const files = fs.existsSync(bufferDir) ? (await this.listVideoFiles(bufferDir)).sort() : [];
     const now = Date.now();
     const preRollMs = Math.max(0, camera.motionPreRollSeconds ?? 10) * 1000;
     const pendingRecordings = new Set();
 
-    for (const file of files) {
+    for (const [index, file] of files.entries()) {
       let stat;
       try { stat = await fsp.stat(file); } catch { continue; }
       const stable = now - stat.mtimeMs >= FINALIZE_GRACE_MS;
@@ -160,8 +188,8 @@ class MotionRecorder {
       const duration = Number(await fsp.readFile(`${file}.complete`, 'utf8').catch(() => ''));
       const completedDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
       const segmentStart = segmentStartedAt(file) ?? stat.mtimeMs - BUFFER_SEGMENT_SECONDS * 1000;
-      const successor = files.map(segmentStartedAt).filter((start) => start !== null && start > segmentStart).sort((first, second) => first - second)[0];
-      const complete = completedDuration > 0 || (successor !== undefined && stable);
+      const successor = index + 1 < files.length ? segmentStartedAt(files[index + 1]) : null;
+      const complete = completedDuration > 0 || (successor !== null && successor > segmentStart && stable);
       const segmentEnd = completedDuration > 0 ? segmentStart + completedDuration * 1000 : stat.mtimeMs;
       const recording = recordings.find((item) =>
         segmentEnd >= item.startedAt.getTime() && segmentStart <= item.endedAt.getTime()
@@ -184,9 +212,15 @@ class MotionRecorder {
     }
 
     for (const recording of recordings) {
+      if (this.merging) break;
       if (pendingRecordings.has(recording.id)) continue;
       if (now <= recording.endedAt.getTime() + MERGE_GRACE_MS) continue;
-      await this.finalizeRecording(camera, defaultStoragePath, recording);
+      if (!this.running) await this.finalizeRecording(camera, defaultStoragePath, recording);
+      else {
+        this.merging = this.finalizeRecording(camera, defaultStoragePath, recording)
+          .catch(error => console.error('[Motion Recorder]', camera.name, error.message))
+          .finally(() => { this.merging = null; });
+      }
     }
   }
 
@@ -376,21 +410,9 @@ function formatLocalTimestamp(date) {
   return `${g('year')}-${g('month')}-${g('day')}_${g('hour')}-${g('minute')}-${g('second')}`;
 }
 
-function motionBufferRoot() {
-  return process.env.MOTION_BUFFER_DIR || path.join(process.cwd(), 'data', 'motion-buffer');
-}
-
-function motionBufferDirectory(cameraId) {
-  return path.join(motionBufferRoot(), cameraId);
-}
-
 function motionStagingDirectory(recordingId) {
   const root = process.env.MOTION_STAGING_DIR || path.join(process.cwd(), 'data', 'motion-staging');
   return path.join(root, recordingId);
-}
-
-function motionBufferRecordPattern(cameraId) {
-  return path.join(motionBufferDirectory(cameraId), '%Y-%m-%d_%H-%M-%S-%f');
 }
 
 module.exports = {

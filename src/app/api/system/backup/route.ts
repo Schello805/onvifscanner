@@ -206,7 +206,7 @@ export async function POST(req: Request) {
         recordEnabled: Boolean(cam.recordEnabled),
         recordMode: String(cam.recordMode || "off"),
         recordSegmentMinutes: Number(cam.recordSegmentMinutes) || 15,
-        motionPreRollSeconds: Number(cam.motionPreRollSeconds) || 10,
+        motionPreRollSeconds: Number(cam.motionPreRollSeconds ?? 10),
         motionPostRollSeconds: Number(cam.motionPostRollSeconds) || 30,
         motionSensitivity: Number(cam.motionSensitivity) || 80,
         motionIgnoreRegions: JSON.stringify(Array.isArray(cam.motionIgnoreRegions) ? cam.motionIgnoreRegions : []),

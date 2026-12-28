@@ -190,7 +190,7 @@ export async function GET(req: Request) {
 
       const effectiveMode = ev.camera ? effectiveRecordingMode(ev.camera, d) : "off";
       const recordingStatus = ev.motionRecording?.status
-        ?? (effectiveMode === "continuous" ? "continuous" : "disabled");
+        ?? (effectiveMode === "continuous" ? "continuous" : effectiveMode === "motion" ? "buffering" : "disabled");
 
       return {
         id: ev.id,

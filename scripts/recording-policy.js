@@ -4,6 +4,7 @@ const RECORDING_MODES = new Set([
   'off',
   'continuous',
   'scheduled_continuous',
+  'motion_events',
   // Legacy aliases
   'motion',
   'scheduled_motion',
@@ -13,6 +14,7 @@ const RECORDING_MODES = new Set([
 
 function normalizeRecordingMode(camera) {
   const mode = String(camera?.recordMode || '');
+  if (mode === 'motion_events') return mode;
   if (mode === 'off') return 'off';
   if (mode === 'scheduled_continuous' || (camera?.motionScheduleEnabled && mode.startsWith('scheduled_'))) {
     return 'scheduled_continuous';
@@ -27,6 +29,7 @@ function recordingModeUsesSchedule(mode) {
 
 function effectiveRecordingMode(camera, date = new Date()) {
   const mode = normalizeRecordingMode(camera);
+  if (mode === 'motion_events') return 'motion';
   if (mode === 'off') return 'off';
   if (mode === 'scheduled_continuous') {
     const inSchedule = isMotionScheduleActive({ ...camera, motionScheduleEnabled: true }, date);

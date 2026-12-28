@@ -37,6 +37,27 @@ async function main() {
     };
     const recorder = new MotionRecorder(prisma);
     const camera = { id: 'camera', name: 'Testkamera', motionPreRollSeconds: 10, motionPostRollSeconds: 30 };
+    const clips = [];
+    const dynamic = new MotionRecorder({
+      motionRecording: {
+        findFirst: async ({where}) => clips.find(clip => clip.endedAt >= where.endedAt.gte),
+        create: async ({data}) => {
+          const clip = {...data, id:String(clips.length)};
+          clips.push(clip);
+          return clip;
+        },
+        update: async ({where,data}) => Object.assign(clips[Number(where.id)],data),
+      },
+    });
+    dynamic.startedAt = start.getTime();
+    for (const seconds of [0, 15, 30, 45, 70, 95, 120, 145, 170, 195, 220, 245, 270, 295, 300, 360]) {
+      const stamp = new Date(start.getTime() + seconds * 1000);
+      await dynamic.registerPulse({...camera, recordMode:'motion_events', alarmCooldownSeconds:600, motionEventLastSeen:stamp}, stamp);
+    }
+    assert.equal(clips.length,2);
+    assert.equal(clips[0].startedAt.getTime(),start.getTime()-10000);
+    assert.equal(clips[0].endedAt.getTime(),start.getTime()+330000);
+    assert.equal(clips[1].startedAt.getTime(),start.getTime()+350000);
     await recorder.registerEvent(camera, { id: 'event', timestamp: new Date(start.getTime() + 40_000) });
     record.startedAt = new Date(start.getTime() + 2000);
     record.endedAt = new Date(start.getTime() + 13_000);

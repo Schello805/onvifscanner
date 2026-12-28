@@ -369,7 +369,7 @@ class OnvifEventManager {
       this.eventStates.set(stateKey, event.state);
 
       if (event.operation === 'initialized') continue;
-      if (!event.state || previousState === true) continue;
+      if (!event.state || (previousState === true && cam.recordMode !== 'motion_events')) continue;
       if (previousState === undefined && event.operation !== 'changed') continue;
 
       await this.recordMotionEvent(cam, event.timestamp);
@@ -392,6 +392,12 @@ class OnvifEventManager {
       if (!shouldAcceptExternalMotion(currentCamera, effectiveTimestamp)) {
         recordMotionDecision(currentCamera, { outcome: 'rejected', reason: 'native_policy', detail: 'ONVIF-Ereignis verworfen: Zeitfenster oder erforderliche serverseitige Prüfung.' });
         return;
+      }
+      if (currentCamera.recordMode === 'motion_events') {
+        await this.prisma.camera.updateMany({
+          where: { id: cam.id, OR: [{motionEventLastSeen:null}, {motionEventLastSeen:{lt:effectiveTimestamp}}] },
+          data: { motionEventLastSeen: effectiveTimestamp },
+        });
       }
       const cooldownMs = motionCooldownSeconds(currentCamera) * 1000;
       const maxSessionDurationMs = 10 * 60 * 1000;
@@ -461,7 +467,7 @@ class OnvifEventManager {
           fetchedImage?.data ? { imageBuffer: Buffer.from(fetchedImage.data), contentType: fetchedImage.contentType || 'image/jpeg' } : { includeImage: false }
         );
       }
-      await this.updateEventHealth(cam.id, 'active', 'onvif', null, true, effectiveTimestamp);
+      await this.updateEventHealth(cam.id, 'active', 'onvif', null, true, currentCamera.recordMode === 'motion_events' ? null : effectiveTimestamp);
       const lastClean = this.lastCleanupTimes.get(cam.id) || 0;
       if (now - lastClean >= 10 * 60_000) {
         this.lastCleanupTimes.set(cam.id, now);

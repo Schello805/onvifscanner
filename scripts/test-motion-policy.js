@@ -23,6 +23,7 @@ assert.equal(isMotionScheduleActive(overnight, thursdayAt01), true);
 assert.equal(isMotionScheduleActive(overnight, thursdayAt07), false);
 assert.equal(effectiveRecordingMode({ recordMode: 'off' }, wednesdayAt23), 'off');
 assert.equal(effectiveRecordingMode({ recordMode: 'motion' }, wednesdayAt23), 'continuous');
+assert.equal(effectiveRecordingMode({ recordMode: 'motion_events' }, wednesdayAt23), 'motion');
 assert.equal(effectiveRecordingMode({ recordMode: 'continuous' }, wednesdayAt23), 'continuous');
 assert.equal(effectiveRecordingMode({ recordMode: 'continuous', ...overnight }, thursdayAt07), 'continuous');
 assert.equal(effectiveRecordingMode({ recordMode: 'scheduled_continuous', ...overnight }, wednesdayAt23), 'continuous');

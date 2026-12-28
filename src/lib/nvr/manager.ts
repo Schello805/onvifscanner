@@ -9,6 +9,7 @@ import { effectiveRecordingMode, type RecordingMode } from "@/lib/recordingPolic
 
 const MEDIA_MTX_API = process.env.MEDIAMTX_API_URL ?? "http://127.0.0.1:9997";
 const { RECORDING_COMPLETE_COMMAND } = require("../../../scripts/recording-completion");
+const { motionBufferRecordPattern, BUFFER_SEGMENT_SECONDS } = require("../../../scripts/motion-paths");
 
 export type CameraNvrConfig = {
   recordEnabled: boolean;
@@ -125,8 +126,9 @@ export async function syncCameraWithMediaMtx(cameraId: string): Promise<{ ok: bo
         storageWarning = `Aufnahme pausiert; Livebilder bleiben verfügbar. ${error instanceof Error ? error.message : String(error)}`;
       }
     }
-    const segmentDuration = `${Math.max(1, camera.recordSegmentMinutes || 15)}m`;
-    const recordPattern = path.join(cameraRecordDir, "%Y-%m-%d_%H-%M-%S-%f");
+    const motion = effectiveRecordingMode(camera) === "motion";
+    const segmentDuration = motion ? `${BUFFER_SEGMENT_SECONDS}s` : `${Math.max(1, camera.recordSegmentMinutes || 15)}m`;
+    const recordPattern = motion ? motionBufferRecordPattern(camera.id) : path.join(cameraRecordDir, "%Y-%m-%d_%H-%M-%S-%f");
 
     const mtxConfig: Record<string, any> = {
       ...mediaSourceConfig({ camera, uri: rawStreamUri, source: sourceUrl, alwaysOn: recordingRequested }),

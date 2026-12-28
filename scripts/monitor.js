@@ -503,7 +503,7 @@ async function detectCameraMotion(cam) {
 
   // If native ONVIF motion events are healthy and active and no server-side validation is required,
   // we do not need to burn CPU running software pixel comparison.
-  if (cam.motionEventSource === 'onvif' && cam.motionEventState === 'active' && shouldAcceptExternalMotion(cam)) {
+  if (effectiveRecordingMode(cam) !== 'motion' && cam.motionEventSource === 'onvif' && cam.motionEventState === 'active' && shouldAcceptExternalMotion(cam)) {
     decision('skipped', 'native_source', 'Kamera liefert native Ereignisse; kein zusätzlicher Pixelvergleich erforderlich.');
     motionFrames.delete(cam.id);
     return;
@@ -716,6 +716,12 @@ async function detectCameraMotion(cam) {
       confirmationCount: 0,
     });
 
+    if (effectiveRecordingMode(cam, checkedAt) === 'motion') {
+      await prisma.camera.updateMany({
+        where: { id: cam.id, OR: [{motionEventLastSeen:null}, {motionEventLastSeen:{lt:checkedAt}}] },
+        data: { motionEventLastSeen: checkedAt },
+      });
+    }
     const maxSessionDurationMs = 10 * 60 * 1000;
     if (existingSession) {
       const isWithinCooldown = (now - existingSession.lastMotionSeenAt) < cooldownMs;
@@ -840,7 +846,7 @@ async function detectCameraMotion(cam) {
       data: {
         motionEventState: 'active',
         motionEventSource: 'snapshot',
-        motionEventLastSeen: checkedAt,
+        motionEventLastSeen: effectiveRecordingMode(cam, checkedAt) === 'motion' ? undefined : checkedAt,
         motionEventCheckedAt: checkedAt,
         motionEventLastError: null,
       },
@@ -1032,6 +1038,10 @@ async function syncMediaMtxPaths(cameras) {
           recordingActive = await storageChecks.get(targetDir);
           recordPath = path.join(targetDir, cam.id, '%Y-%m-%d_%H-%M-%S-%f');
           segmentDuration = `${Math.max(1, cam.recordSegmentMinutes || 15)}m`;
+          if (recordMode === 'motion') {
+            recordPath = motionBufferRecordPattern(cam.id);
+            segmentDuration = `${BUFFER_SEGMENT_SECONDS}s`;
+          }
         }
 
         desiredPaths[cam.id] = {
@@ -1161,6 +1171,7 @@ function startMonitor() {
   
   console.log(`🚀 Starting background liveness monitor (${monitorIntervalMs}ms interval)...`);
   onvifEvents.start();
+  motionRecorder.start();
   const checkRecordingHealth = async () => {
     try {
       const cameras = await prisma.camera.findMany({ include: { storageTarget: true } });

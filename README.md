@@ -218,18 +218,15 @@ Der Schalter `Live` bereitet den ersten gespeicherten RTSP-Stream serverseitig �
 Für jede gespeicherte Kamera wird unter `Aufnahmen` oder direkt beim Bearbeiten genau eine verständliche Strategie gewählt. Ein separater, missverständlicher Zeitprofil-Schalter ist nicht mehr nötig:
 
 - **Aus**: Es werden keine Videodateien geschrieben.
-- **Nur Bewegung – immer**: Rund um die Uhr werden nur erkannte Bewegungen gespeichert.
+- **Nur bei Bewegung** (ab 0.37.0): In der Kamerabearbeitung auswählen. Jede bestätigte Bewegung verlängert den Clip, auch während der Meldesperre. Der Nachlauf zählt ab der letzten Erkennung. Vorlauf (0–60 s) und Nachlauf (5–300 s) sind pro Kamera einstellbar. Bereits eingerichtete Daueraufnahmen werden nicht umgestellt.
 - **Daueraufnahme – immer**: Der RTSP-Stream wird rund um die Uhr in konfigurierbaren Segmenten archiviert.
-- **Nur Bewegung – im Zeitfenster**: Innerhalb des Zeitfensters werden Bewegungen gespeichert, außerhalb wird nicht aufgenommen.
 - **Daueraufnahme – im Zeitfenster**: Innerhalb des Zeitfensters wird dauerhaft aufgenommen, außerhalb nicht.
-- **Im Zeitfenster Bewegung, sonst dauerhaft**: Im Zeitfenster werden nur Bewegungen gespeichert, außerhalb läuft die Daueraufnahme.
-- **Im Zeitfenster dauerhaft, sonst Bewegung**: Im Zeitfenster läuft die Daueraufnahme, außerhalb werden nur Bewegungen gespeichert.
 
 Bei allen zeitgesteuerten Strategien werden Start, Ende und Wochentage direkt darunter eingestellt. Zeitfenster über Mitternacht werden unterstützt. Der Monitor setzt einen Strategiewechsel spätestens innerhalb einer Minute um.
 
 Bei einer Bewegungsstrategie schreibt MediaMTX kurze Segmente in einen temporären Ringpuffer. Bei einem ONVIF-, Webhook- oder optionalen Bildanalyse-Ereignis werden nur die Segmente vom Vorlauf bis zum Ende des Nachlaufs in das Aufnahme-Archiv übernommen. Nicht benötigte Pufferdaten werden automatisch gelöscht.
 
-Standardmäßig nutzt die Bewegungsaufnahme 10 Sekunden Vorlauf und 30 Sekunden Nachlauf. Wiederholte Ereignisse verlängern das persistente Aufnahmefenster automatisch. Nach dem Nachlauf verbindet `ffmpeg` alle zugehörigen Ringpuffer-Segmente verlustfrei zu einem Bewegungsclip. Der temporäre Puffer liegt unter `data/motion-buffer`, Arbeitsdateien unter `data/motion-staging`; nur der fertige Clip wird in das gewählte Speicherziel übernommen. Aufnahmefenster und Ereignis-Zuordnung liegen in SQLite und überstehen dadurch einen Neustart der Anwendung.
+Standardmäßig nutzt die Bewegungsaufnahme 10 Sekunden Vorlauf und 30 Sekunden Nachlauf. Nach dem Nachlauf verbindet `ffmpeg` ganze Segmente; der Clip kann daher etwas länger sein. Der temporäre Puffer liegt unter `data/motion-buffer`, Arbeitsdateien unter `data/motion-staging`; nur der fertige Clip wird in das gewählte Speicherziel übernommen. Für lange Bewegungen ausreichend temporären Speicher einplanen oder `MOTION_BUFFER_DIR` und `MOTION_STAGING_DIR` auf eigene Verzeichnisse außerhalb des Archivs legen. Aufnahmefenster und Ereignis-Zuordnung liegen in SQLite.
 
 Für Bewegungsaufnahmen schreibt der MediaMTX-Abschlusshook die tatsächliche Dauer eines geschlossenen Segments in eine `.complete`-Datei. Offene Segmente werden weder in einen Clip verschoben noch durch die Pufferbereinigung entfernt. Bei älteren Segmenten ohne Marker gilt ein stabiles Segment mit vorhandenem Nachfolger als abgeschlossen. Überlappende Vor- und Nachläufe werden zusammengeführt. Vor der Freigabe eines fertigen Clips werden Videospur und Dauer mit `ffprobe` geprüft; Zeitstempel und Ereignispositionen beziehen sich auf den tatsächlichen Beginn der übernommenen Segmente. Scheitert die Verarbeitung, bleiben die gestaffelten Eingangssegmente zur Fehleranalyse erhalten.
 
