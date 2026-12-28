@@ -32,7 +32,7 @@ function assessRecording(camera, observation, previous, now = Date.now()) {
   const files = observation.files || [];
   const active = files[0];
   const closed = files.find((file, index) => file.duration || index > 0);
-  const grew = Boolean(previous && active?.size > 0 && (previous.path !== active.fullPath || active.size > previous.size || active.mtimeMs > previous.mtimeMs));
+  const grew = Boolean(previous?.observed && active?.size > 0 && (previous.path !== active.fullPath || active.size > previous.size || active.mtimeMs > previous.mtimeMs));
   const everGrew = grew || Boolean(previous?.expected && previous.everGrew);
   const lastGrowthAt = grew ? now : previous?.lastGrowthAt || expectedSince;
   const ready = observation.paths?.filter(item => item.ready) || [];
@@ -41,14 +41,14 @@ function assessRecording(camera, observation, previous, now = Date.now()) {
   let recording = mode === 'motion' ? 'idle' : mode === 'off' ? (normalizeRecordingMode(camera) === 'scheduled_continuous' && camera.recordEnabled ? 'paused' : 'off') : 'starting';
   let detail = recording === 'off' ? 'Aufnahme ausgeschaltet.' : recording === 'paused' ? 'Außerhalb des Zeitfensters.' : recording === 'idle' ? 'Bewegungsaufnahme wartet auf ein Ereignis.' : 'Schreibnachweis wird geprüft.';
   if (expected) {
-    if (observation.storageOnline == null) { recording = 'unknown'; detail = 'Speicherprüfung beschäftigt; derzeit kein neuer Nachweis.'; }
-    else if (!observation.storageOnline) { recording = 'storage_offline'; detail = 'Aufnahmespeicher nicht erreichbar oder nicht beschreibbar.'; }
+    if (observation.storageOnline == null) { recording = 'unknown'; detail = observation.storageDetail || 'Speicherprüfung beschäftigt; derzeit kein neuer Nachweis.'; }
+    else if (!observation.storageOnline) { recording = 'storage_offline'; detail = observation.storageDetail || 'Aufnahmespeicher nicht erreichbar oder nicht beschreibbar.'; }
     else if (observation.readable === false) { recording = 'unreadable'; detail = 'Die Stichprobe des letzten fertigen Clips enthält kein dekodierbares Videobild.'; }
     else if (now - expectedSince > 90000 && (!active || now - lastGrowthAt > 60000)) { recording = 'stalled'; detail = 'Seit mindestens 60 Sekunden kein Dateiwachstum nachgewiesen.'; }
     else {
       const segmentMs = Math.max(1, Number(camera.recordSegmentMinutes) || 15) * 60000;
       if (now - expectedSince > segmentMs + 90000 && (!closed || now - closed.mtimeMs > segmentMs + 90000)) { recording = 'gap'; detail = 'Der erwartete Folgeclip wurde nicht rechtzeitig abgeschlossen.'; }
-      else if (everGrew && now - lastGrowthAt < 30000 && active?.size > 0) { recording = 'writing'; detail = 'Aktuelle Aufnahmedatei wächst.'; }
+      else if ((grew || (everGrew && !previous?.awaitingGrowth && now - lastGrowthAt < 30000)) && active?.size > 0) { recording = 'writing'; detail = 'Aktuelle Aufnahmedatei wächst.'; }
       for (let index = 1; index < files.length; index++) {
         const earlier = files[index];
         const nextStart = segmentStartedAt(files[index - 1].name);
@@ -59,7 +59,15 @@ function assessRecording(camera, observation, previous, now = Date.now()) {
   }
   return {
     public: { id: camera.id, cameraName: camera.name, checkedAt: new Date(now).toISOString(), live, recording, storage: observation.storageOnline == null ? 'unknown' : observation.storageOnline ? 'online' : 'offline', lastFinishedClip: closed ? new Date(closed.mtimeMs).toISOString() : null, lastVerifiedClip: observation.readable === true && closed ? new Date(closed.mtimeMs).toISOString() : previous?.lastVerifiedClip || null, detail },
-    internal: { expected, expectedSince, lastGrowthAt, everGrew, path: active?.fullPath, size: active?.size || 0, mtimeMs: active?.mtimeMs || 0, bytes, lastVerifiedClip: observation.readable === true && closed ? new Date(closed.mtimeMs).toISOString() : previous?.lastVerifiedClip || null },
+    internal: {
+      expected, expectedSince, lastGrowthAt, everGrew, bytes,
+      observed: observation.storageOnline || previous?.observed,
+      awaitingGrowth: !observation.storageOnline || (previous?.awaitingGrowth && !grew),
+      path: observation.storageOnline ? active?.fullPath : previous?.path,
+      size: observation.storageOnline ? active?.size || 0 : previous?.size,
+      mtimeMs: observation.storageOnline ? active?.mtimeMs || 0 : previous?.mtimeMs,
+      lastVerifiedClip: observation.readable === true && closed ? new Date(closed.mtimeMs).toISOString() : previous?.lastVerifiedClip || null,
+    },
     closed,
   };
 }
@@ -67,6 +75,7 @@ function assessRecording(camera, observation, previous, now = Date.now()) {
 function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, notify = sendCameraNotification, publish = publishHealth, incident = addIncident, restore = readOperationalState, fetchPaths = fetch } = {}) {
   const previous = new Map();
   const issues = new Map();
+  const uncertainSince = new Map();
   const verified = new Map();
   let running = false;
   let verificationCursor = 0;
@@ -100,12 +109,28 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
         group.push(camera); roots.set(root, group);
       }
       const observations = new Map();
+      for (const root of uncertainSince.keys()) if (!roots.has(root)) uncertainSince.delete(root);
       for (const [root, group] of roots) {
+        let stage = 'Schreibtest';
         try {
           await io('probe', { path: root });
+          stage = 'Clipprüfung';
           const inventory = await io('recordingHealth', { path: root, cameraIds: group.map(camera => camera.id) });
+          uncertainSince.delete(root);
           for (const item of inventory.cameras) observations.set(item.id, { storageOnline: true, files: item.files });
-        } catch (error) { for (const camera of group) observations.set(camera.id, { storageOnline: error.code === 'STORAGE_BUSY' ? null : false, files: [] }); }
+        } catch (error) {
+          const code = error.code || 'UNKNOWN';
+          const urgent = ['ENOSPC', 'EDQUOT', 'EROFS', 'EACCES', 'EPERM', 'STORAGE_UNMOUNTED', 'ENOENT', 'EIO'].includes(code);
+          if (!uncertainSince.has(root)) {
+            uncertainSince.set(root, now);
+            console.warn('[Recording health]', root, stage, code, error.message);
+          }
+          const confirmed = urgent || now - uncertainSince.get(root) >= 45000;
+          const storageDetail = urgent ? `Aufnahmespeicher: ${stage} fehlgeschlagen (${code}).`
+            : confirmed ? `${stage} seit mindestens 45 Sekunden ohne Ergebnis (${code}). Aufnahme bitte prüfen.`
+            : `${stage} wird wiederholt (${code}).`;
+          for (const camera of group) observations.set(camera.id, { storageOnline: confirmed ? false : null, storageDetail, files: [] });
+        }
       }
       const results = [];
       const notifications = [];

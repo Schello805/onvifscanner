@@ -56,7 +56,7 @@ async function main() {
   const incidents = [];
   const notifications = [];
   const watchdog = createRecordingWatchdog({
-    io: async operation => { if (!online) throw new Error('offline'); return operation === 'probe' ? {} : { cameras: [{ id: 'camera', files: [{ ...file, size, mtimeMs: now + size }] }] }; },
+    io: async operation => { if (!online) throw Object.assign(new Error('offline'), {code:'ENOSPC'}); return operation === 'probe' ? {} : { cameras: [{ id: 'camera', files: [{ ...file, size, mtimeMs: now + size }] }] }; },
     fetchPaths: async () => new Response('{"items":[]}'), restore: async () => ({ incidents: [] }),
     verify: async () => ({ checked: true, readable: true }),
     incident: entry => incidents.push(entry), notify: async (_db, _cam, message) => { notifications.push(message); }, publish: () => {},
@@ -67,10 +67,46 @@ async function main() {
   assert.equal(notifications.length, 1);
   online = true;
   await watchdog.check([camera], '/test', {}, now + 30000);
+  assert.equal(incidents.length, 1);
   size = 20;
   await watchdog.check([camera], '/test', {}, now + 45000);
   assert.equal(incidents.at(-1).recovered, true);
   assert.equal(incidents.length, 2);
+
+  const transitions = [];
+  let timedOut = false;
+  const slow = createRecordingWatchdog({
+    io: async operation => {
+      if (operation === 'probe') return {};
+      if (timedOut) throw Object.assign(new Error('timeout'), {code:'STORAGE_TIMEOUT'});
+      return {cameras:[{id:'camera',files:[{...file,size}]}]};
+    },
+    fetchPaths: async () => new Response('{"items":[]}'), restore: async () => ({incidents:[]}),
+    verify: async () => ({checked:false}), publish:()=>{}, incident:()=>{},
+    notify: async (_db,_camera,message)=>{transitions.push(message);},
+  });
+  const tick = seconds => slow.check([camera], '/test', {}, now + seconds*1000);
+  await tick(0);
+  size++;
+  await tick(15);
+  timedOut = true;
+  await tick(30);
+  timedOut = false;
+  await tick(45);
+  size++;
+  await tick(65);
+  timedOut = true;
+  for (const seconds of [75,90,105]) await tick(seconds);
+  assert.equal(transitions.length,0);
+  await tick(120);
+  assert.match(transitions[0],/STORAGE_TIMEOUT/);
+  timedOut = false;
+  await tick(123);
+  assert.equal(transitions.length,1);
+  size++;
+  await tick(135);
+  assert.equal(transitions.length,2);
+  assert.match(transitions[1],/wieder/);
 
   let enabled = false;
   let published = 0;
