@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import type { Pins } from "@/lib/cameraLinks";
 import { ChevronDown, ChevronUp, Film, Layers, Play, Zap } from "lucide-react";
 import { EpisodeStoryModal } from "@/components/camera/EpisodeStoryModal";
 import { prewarmEpisode } from "@/lib/episodePreload";
@@ -53,6 +54,7 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<"episodes" | "single">("episodes");
   const [collapsed, setCollapsed] = useState(false);
+  const [pins,setPins] = useState<Pins>({});
   const [selectedEpisode, setSelectedEpisode] = useState<MotionEpisode | null>(null);
 
   useEffect(() => {
@@ -75,6 +77,10 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
   const fetchRecent = useCallback(async () => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     try {
+      void fetch("/api/nvr/floorplan",{cache:"no-store"})
+        .then(response=>response.ok ? response.json() : null)
+        .then(plan=>{if(plan?.pins) setPins(plan.pins);})
+        .catch(()=>{});
       const res = await fetch("/api/activity-log?type=motion&limit=80", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json().catch(() => null);
@@ -102,7 +108,7 @@ export function RecentEventsStrip({ hidden = false, onOpenFullLog }: RecentEvent
     };
   }, [fetchRecent, hidden]);
 
-  const episodes = useMemo(() => groupMotionEpisodes(events, 150_000).slice(0, 16), [events]);
+  const episodes = useMemo(() => groupMotionEpisodes(events, 150_000, pins).slice(0, 16), [events,pins]);
   const singleEvents = useMemo(() => events.slice(0, 18), [events]);
 
   if (hidden || (!loading && events.length === 0)) return null;

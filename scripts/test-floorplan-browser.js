@@ -154,7 +154,23 @@ async function main() {
     assert.equal(await flag.getAttribute('aria-pressed'),'true');
     await flag.click();
     assert.equal(await flag.getAttribute('aria-pressed'),'false');
-    console.log('Floor plan and statistics passed');
+    await page.route('**/api/nvr/overview',route=>route.fulfill({json:[
+      {id:'one',name:'Garage',online:true},{id:'two',name:'Hof',online:true},
+    ]}));
+    await page.reload();
+    await page.getByText('Bearbeiten',{exact:true}).click();
+    await page.getByLabel('Kamera platzieren').selectOption('two');
+    await page.locator('section .cursor-crosshair').click({position:{x:50,y:50}});
+    await page.getByText('Verbundene Kameras',{exact:true}).click();
+    const linked = page.waitForResponse(response=>response.request().method()==='PUT');
+    await page.getByRole('checkbox',{name:/Garage/}).click();
+    const pins = (await (await linked).json()).pins;
+    assert.equal(pins.one.links.two,true);
+    assert.equal(pins.two.links.one,true);
+    await page.locator('section svg line[stroke-dasharray]').waitFor();
+    await page.getByRole('button',{name:'Auto',exact:true}).click();
+    await page.getByText('Nicht benachbart').waitFor();
+    console.log('Floor plan, connections and statistics passed');
   } finally { await browser.close(); server.close(); await fs.rm(directory,{recursive:true,force:true}); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

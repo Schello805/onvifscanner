@@ -40,6 +40,8 @@ Neue Aufnahmeziele starten mit 50 GB Puffer. Bestehende Werte bleiben erhalten: 
 
 ## Neu in 0.32.0: Grundriss, Kameravergleich und Wiedergabe
 
+- **Episoden ab 0.38.0**: Unter Grundriss → Bearbeiten → Verbindungen anzeigen erscheinen automatische Nachbarn (cyan) und manuelle Verbindungen (gelb). Einen Pin wählen und unter „Verbundene Kameras“ die Vorschläge korrigieren. „Auto“ setzt das Paar zurück. Nähe und Sichtfelder sind Schätzungen auf einer normierten Karte, kein Nachweis einer tatsächlichen Route. Ohne Position bleiben Kameras getrennt. Maximal 150 Sekunden Abstand, 15 Minuten Gesamtdauer; unterschiedliche bestätigte Objektgruppen bleiben getrennt.
+
 - **Ab 0.35.1:** „Plan laden“ oder „Ohne Bild starten“ wählen, Kamera auswählen und auf den Standort tippen. Neue Pins zeigen automatisch ein Sichtfeld. Unter Bearbeiten einen Pin wählen und Blickrichtung sowie Öffnungswinkel (10–180°, Standard 90°) einstellen. Die Kegel sind Orientierungshilfen, keine Erkennungsmaske. Orange pulsiert bei Bewegung, Rot bei einer als Person gekennzeichneten Meldung. Maus kurz über dem Pin halten oder antippen für Livevideo. Mausrad, zwei Finger oder ± zoomen; Ziehen verschiebt den Plan. Die Prozentanzeige setzt den Ausschnitt zurück, Esc beendet die Vollbildansicht.
 
 - **Grundriss → Plan**: JPG, PNG oder WebP bis 50 MB. Ab 0.34.0 liegen Bild und Pins gemeinsam auf dem NVR unter `data/floorplan`. Nach dem Update den Plan zuerst im bisherigen PC-Browser öffnen: Solange noch kein Serverplan existiert, wird der lokale Plan automatisch übernommen. Danach auf anderen Geräten neu laden. Die Ansicht bleibt pro Gerät einstellbar.

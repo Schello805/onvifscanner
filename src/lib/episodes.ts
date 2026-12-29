@@ -1,4 +1,7 @@
+import { connection, type Pins } from "./cameraLinks";
+
 export type EpisodeEventInput = {
+  objectClasses?: string[];
   id: string;
   type?: "motion" | "online" | "offline";
   cameraId: string;
@@ -70,36 +73,39 @@ function extractEventLabels(ev: EpisodeEventInput): string[] {
   return labels;
 }
 
-/**
- * Groups chronologically close motion events (even across multiple cameras) into unified Episodes.
- * Example: Driveway car -> Front door person -> Driveway exit becomes 1 episode ("Einfahrt → Haustüre").
- */
-export function groupMotionEpisodes(
-  events: EpisodeEventInput[],
-  maxGapMs = 150_000
-): MotionEpisode[] {
-  const motionOnly = events
-    .filter((ev) => !ev.type || ev.type === "motion")
-    .map((ev) => ({ ev, ms: Date.parse(ev.timestamp) }))
-    .filter((item) => Number.isFinite(item.ms))
-    .sort((a, b) => a.ms - b.ms);
-
-  if (motionOnly.length === 0) return [];
-
-  const clusters: Array<Array<{ ev: EpisodeEventInput; ms: number }>> = [];
-  let current: Array<{ ev: EpisodeEventInput; ms: number }> = [motionOnly[0]];
-
-  for (let i = 1; i < motionOnly.length; i += 1) {
-    const prev = current[current.length - 1];
-    const next = motionOnly[i];
-    if (next.ms - prev.ms <= maxGapMs && next.ms - current[0].ms <= 15 * 60_000) {
-      current.push(next);
-    } else {
-      clusters.push(current);
-      current = [next];
-    }
+function groups(event: EpisodeEventInput) {
+  const classes = [...(event.objectClasses || []), ...(event.objectDetections || []).map(item=>item.group || item.className)];
+  const result = new Set<string>();
+  for (const name of classes) {
+    if (name === "person") result.add("person");
+    if (/^(vehicle|car|truck|bus|motorcycle|bicycle)$/.test(name || "")) result.add("vehicle");
+    if (/^(animal|dog|cat|bird|horse|sheep|cow|bear|elephant|zebra|giraffe)$/.test(name || "")) result.add("animal");
   }
-  clusters.push(current);
+  return result;
+}
+
+export function groupMotionEpisodes(events: EpisodeEventInput[], maxGapMs = 150_000, pins: Pins = {}): MotionEpisode[] {
+  const motionOnly = events.filter(event=>!event.type || event.type==="motion")
+    .map(ev=>({ev,ms:Date.parse(ev.timestamp),kinds:groups(ev)}))
+    .filter(item=>Number.isFinite(item.ms)).sort((first,second)=>first.ms-second.ms);
+  const clusters: Array<typeof motionOnly> = [];
+  for (const next of motionOnly) {
+    let best: typeof motionOnly | undefined;
+    let bestScore = -Infinity;
+    for (const cluster of clusters) {
+      const prev = cluster[cluster.length-1];
+      const gap = next.ms - prev.ms;
+      if (gap > maxGapMs || next.ms - cluster[0].ms > 900_000) continue;
+      const weight = connection(pins,prev.ev.cameraId,next.ev.cameraId);
+      if (!weight) continue;
+      const known = cluster.slice().reverse().find(item=>item.kinds.size)?.kinds;
+      if (known && next.kinds.size && !Array.from(next.kinds).some(kind=>known.has(kind))) continue;
+      const score = weight + (known && next.kinds.size ? 4 : 0) - gap / Math.max(1,maxGapMs);
+      if (score > bestScore) { bestScore = score; best = cluster; }
+    }
+    if (best) best.push(next);
+    else clusters.push([next]);
+  }
 
   const episodes: MotionEpisode[] = clusters.map((cluster) => {
     const first = cluster[0];
@@ -149,7 +155,7 @@ export function groupMotionEpisodes(
   });
 
   // Newest episode first
-  return episodes.reverse();
+  return episodes.sort((first,second)=>Date.parse(second.endedAt)-Date.parse(first.endedAt));
 }
 
 export function buildPlaybackDeepLink(cameraId: string, timestampIso: string): string {

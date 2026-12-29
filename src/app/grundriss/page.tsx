@@ -11,7 +11,7 @@ type Camera = {
   id: string; ip: string; name: string; online: boolean | null; last: string | null;
   person?: boolean; events?: number; outages?: number; recent?: { id: string; timestamp: string; message: string }[];
 };
-type Point = { x: number; y: number; angle?: number; fov?: number };
+import { connection, setConnection, type Point } from "../../lib/cameraLinks";
 type Plan = { image: string; pins: Record<string, Point> };
 type Usage = { cameraId: string; bytes: number; last24hBytes: number };
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-700 px-3 text-sm hover:border-cyan-400";
@@ -210,6 +210,7 @@ export default function FloorPlan() {
   const [now, setNow] = useState(Date.now);
   const [full,setFull] = useState(false);
   const [fields,setFields] = useState(true);
+  const [showLinks,setShowLinks] = useState(false);
   const [aspect,setAspect] = useState(4/3);
   const [hovered,setHovered] = useState("");
   const hoverTimer = useRef<number>();
@@ -316,6 +317,11 @@ export default function FloorPlan() {
   const hasPins = Object.keys(plan.pins).length > 0;
   const starting = !editing && !plan.image && !hasPins;
   const unplaced = rows.filter(camera=>!plan.pins[camera.id]);
+  const placed = rows.filter(camera=>plan.pins[camera.id]);
+  function changeLink(other:string, value?:boolean) {
+    setShowLinks(true);
+    void save({...plan,pins:setConnection(plan.pins,selected,other,value)});
+  }
   const comparisons = rows.map(camera => {
     const files = usage.filter(item => item.cameraId === camera.id || item.cameraId === camera.ip);
     const bytes = files.reduce((total,item) => total + item.bytes, 0);
@@ -365,6 +371,7 @@ export default function FloorPlan() {
           </select>
           <span role="status">{!rows.length?"Keine Kameras verfügbar.":!current?"Kamera wählen und auf den Plan tippen.":!plan.pins[current.id]?"Auf den gewünschten Standort tippen.":"Standort antippen zum Verschieben oder Sichtfeld einstellen."}</span>
           {current && plan.pins[current.id] && unplaced.length>0 && <button className={button+active} onClick={()=>select(unplaced[0].id)}>Nächste Kamera</button>}
+          {placed.length>1 && <button className={button+(showLinks?active:"")} aria-pressed={showLinks} onClick={()=>setShowLinks(!showLinks)}>Verbindungen anzeigen</button>}
         </div>}
         <div className={starting?"hidden":full?"grid h-dvh place-items-center":"relative pt-16"}>
           <div className={(full?"fixed bottom-5 left-1/2 -translate-x-1/2":"absolute right-0 top-1")+" z-30 flex gap-2 rounded-xl bg-slate-950/90 p-1 shadow-lg"}>
@@ -387,7 +394,17 @@ export default function FloorPlan() {
           style={{transformOrigin:"top left",transform:"translate("+view.x+"px,"+view.y+"px) scale("+view.scale+")",backgroundImage:"linear-gradient(#33415555 1px,transparent 1px),linear-gradient(90deg,#33415555 1px,transparent 1px)",backgroundSize:"28px 28px"}}>
           {plan.image && <img alt="Grundriss" onLoad={event=>setAspect(event.currentTarget.naturalWidth/event.currentTarget.naturalHeight)} draggable={false} src={plan.image} className="block h-auto w-full"/>}
           {!plan.image && !hasPins && <p className="pointer-events-none absolute inset-0 grid place-items-center text-center text-sm text-slate-400">{current ? current.name+" hier platzieren" : "Wähle oben eine Kamera"}</p>}
-          <PlanMedia cameras={rows.filter(camera => plan.pins[camera.id]).map(camera => ({...camera,point:plan.pins[camera.id]}))}
+          {editing && showLinks && <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
+            {placed.flatMap(({id},index)=>placed.slice(index+1).map(({id:other})=>{
+              if (selected && id!==selected && other!==selected) return null;
+              const weight = connection(plan.pins,id,other);
+              if (!weight) return null;
+              const from = plan.pins[id], to = plan.pins[other];
+              return <line key={id+":"+other} x1={from.x+"%"} y1={from.y+"%"} x2={to.x+"%"} y2={to.y+"%"}
+                stroke={weight===3?"#fbbf24":"#22d3ee"} strokeWidth={3/view.scale} strokeDasharray="6 4" style={{filter:"drop-shadow(0 1px 2px black)"}}/>;
+            }))}
+          </svg>}
+          <PlanMedia cameras={placed.map(camera => ({...camera,point:plan.pins[camera.id]}))}
             mode={editing || !visible || current ? "icons" : mode} select={id=>{hover("");select(id);}} moving={moving} scale={view.scale} fields={fields} hover={hover}/>
         </div></div>
         </div>
@@ -420,7 +437,31 @@ export default function FloorPlan() {
               })}
           </div> : <p className="text-cyan-200">Zuerst auf dem Plan platzieren, dann das Sichtfeld einstellen.</p>}
           <div className="grid grid-cols-2 gap-3"><Link className={button+active+" col-span-2"} href={playback(current,current.last || undefined)}>Wiedergabe</Link>
-          {plan.pins[current.id] && <button className={button} onClick={() => {const pins={...plan.pins}; delete pins[current.id]; save({...plan,pins});}}>Pin entfernen</button>}
+          {plan.pins[selected] && placed.length>1 && <details className="col-span-2 rounded-xl border border-slate-700 p-3" onToggle={event=>{if(event.currentTarget.open) setShowLinks(true);}}>
+            <summary className="cursor-pointer font-semibold">Verbundene Kameras</summary>
+            <p className="my-2 text-xs text-slate-400">Cyan: automatisch · Gelb: manuell. Änderungen gelten in beide Richtungen.</p>
+            {placed.filter(camera=>camera.id!==selected).map(camera=>{
+              const weight = connection(plan.pins,selected,camera.id);
+              const manual = typeof plan.pins[selected].links?.[camera.id] === "boolean";
+              return <div key={camera.id} className="flex items-center gap-2 border-t border-slate-800">
+                <label className="flex min-h-12 flex-1 items-center gap-2 py-1">
+                  <input type="checkbox" className="size-4 accent-cyan-400" checked={!!weight} disabled={busy} onChange={event=>changeLink(camera.id,event.target.checked)}/>
+                  <span>{camera.name}<small className={"block "+(manual?"text-amber-300":"text-slate-400")}>{manual?"Manuell":weight===2?"Sichtfelder überlappen":weight?"In der Nähe":"Nicht benachbart"}</small></span>
+                </label>
+                {manual && <button className={button} disabled={busy} onClick={()=>changeLink(camera.id)}>Auto</button>}
+              </div>;
+            })}
+          </details>}
+          {plan.pins[current.id] && <button className={button} disabled={busy} onClick={() => {
+            const pins={...plan.pins};
+            delete pins[current.id];
+            for (const id of Object.keys(pins)) {
+              const links={...pins[id].links};
+              delete links[current.id];
+              pins[id]={...pins[id],links};
+            }
+            void save({...plan,pins});
+          }}>Pin entfernen</button>}
           <button className={button} onClick={() => select("")}>Abwählen</button></div>
         </div>}
         {rows.map(camera => <button key={camera.id} className={button+" w-full justify-start "+(camera.id===selected ? active : "")} onClick={() => select(camera.id)}>

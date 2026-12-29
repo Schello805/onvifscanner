@@ -39,7 +39,9 @@ export async function PUT(request: Request) {
     point && typeof point === "object" && "x" in point && "y" in point &&
     [point.x,point.y].every(value => typeof value === "number" && value >= 0 && value <= 100) &&
     (!("angle" in point) || (typeof point.angle === "number" && point.angle >= 0 && point.angle <= 360)) &&
-    (!("fov" in point) || (typeof point.fov === "number" && point.fov >= 10 && point.fov <= 180))
+    (!("fov" in point) || (typeof point.fov === "number" && point.fov >= 10 && point.fov <= 180)) &&
+    (!("links" in point) || (point.links && typeof point.links === "object" && !Array.isArray(point.links) &&
+      Object.entries(point.links).every(([id,value]) => Object.hasOwn(pins,id) && typeof value === "boolean")))
   )) return new Response(null,{status:400});
   const file = form.get("image");
   if (file && (typeof file === "string" || file.size > 50 * 1024 ** 2 || !["image/jpeg","image/png","image/webp"].includes(file.type))) return new Response(null,{status:400});

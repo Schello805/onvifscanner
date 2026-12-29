@@ -81,6 +81,12 @@ export async function GET(request: Request) {
         cameraIp: alarm.camera.ip,
         timestamp: alarm.timestamp.toISOString(),
         message: alarm.message || "Bewegung erkannt",
+        objectClasses: (() => {
+          try {
+            const classes = JSON.parse(alarm.objectClasses || "[]");
+            return Array.isArray(classes) ? classes : [];
+          } catch { return []; }
+        })(),
         imageUrl: alarm.imageUrl || null,
         objectDetections: (() => {
           try {
