@@ -95,12 +95,17 @@ export function groupMotionEpisodes(events: EpisodeEventInput[], maxGapMs = 150_
     for (const cluster of clusters) {
       const prev = cluster[cluster.length-1];
       const gap = next.ms - prev.ms;
-      if (gap > maxGapMs || next.ms - cluster[0].ms > 900_000) continue;
-      const weight = connection(pins,prev.ev.cameraId,next.ev.cameraId);
-      if (!weight) continue;
+      if (next.ms - cluster[0].ms > 900_000) continue;
+      const from = prev.ev.cameraId;
+      const to = next.ev.cameraId;
+      const sameCamera = from === to;
+      if (gap > (sameCamera ? 2 * maxGapMs : maxGapMs)) continue;
+      const weight = connection(pins,from,to);
+      if (!weight || (weight < 1 && gap > 60_000)) continue;
       const known = cluster.slice().reverse().find(item=>item.kinds.size)?.kinds;
-      if (known && next.kinds.size && !Array.from(next.kinds).some(kind=>known.has(kind))) continue;
-      const score = weight + (known && next.kinds.size ? 4 : 0) - gap / Math.max(1,maxGapMs);
+      const match = known && Array.from(next.kinds).some(kind=>known.has(kind));
+      if (!sameCamera && known && next.kinds.size && !match && (gap > 60_000 || weight < 3)) continue;
+      const score = weight + (match ? 4 : 0) - gap / Math.max(1,maxGapMs);
       if (score > bestScore) { bestScore = score; best = cluster; }
     }
     if (best) best.push(next);

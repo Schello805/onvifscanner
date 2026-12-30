@@ -31,7 +31,7 @@ export function connection(pins: Pins, first: string, second: string) {
   if (typeof manual === "boolean") return manual ? 3 : 0;
   const distance = Math.hypot(from.x-to.x,from.y-to.y);
   if (distance <= 40 && overlaps(from,to)) return 2;
-  return distance <= 18 ? 1 : 0;
+  return distance <= 18 ? 1 : distance <= 42 ? 0.5 : 0;
 }
 
 export function setConnection(pins: Pins, first: string, second: string, value?: boolean) {

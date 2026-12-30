@@ -446,7 +446,7 @@ export default function FloorPlan() {
               return <div key={camera.id} className="flex items-center gap-2 border-t border-slate-800">
                 <label className="flex min-h-12 flex-1 items-center gap-2 py-1">
                   <input type="checkbox" className="size-4 accent-cyan-400" checked={!!weight} disabled={busy} onChange={event=>changeLink(camera.id,event.target.checked)}/>
-                  <span>{camera.name}<small className={"block "+(manual?"text-amber-300":"text-slate-400")}>{manual?"Manuell":weight===2?"Sichtfelder überlappen":weight?"In der Nähe":"Nicht benachbart"}</small></span>
+                  <span>{camera.name}<small className={"block "+(manual?"text-amber-300":"text-slate-400")}>{manual?"Manuell":weight===2?"Sichtfelder überlappen":weight===0.5?"Nur bis 60 Sekunden Abstand":weight?"In der Nähe":"Nicht benachbart"}</small></span>
                 </label>
                 {manual && <button className={button} disabled={busy} onClick={()=>changeLink(camera.id)}>Auto</button>}
               </div>;

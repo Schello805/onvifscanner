@@ -25,5 +25,12 @@ assert.equal(group(events.slice(0,2),setConnection(pins,'c','a',true)).length,1)
 assert.equal(group([event('a',0,'cat'),event('b',10,'person')]).length,2);
 assert.equal(group([event('a',0,'car'),event('b',150,'vehicle')]).length,1);
 assert.equal(group([event('a',0),event('b',151)]).length,2);
+const entrance = {door:{x:36,y:84,angle:180},drive:{x:68,y:62,angle:90}};
+const simultaneous = [event('door',58),event('drive',0)];
+assert.equal(group(simultaneous,entrance).length,1);
+assert.equal(group(simultaneous,setConnection(entrance,'door','drive',false)).length,2);
+assert.equal(group([event('door',61),event('drive',0)],entrance).length,2);
+assert.equal(group([event('terrace',0),event('terrace',60),event('terrace',240)]).length,1);
+assert.equal(group([event('terrace',0),event('terrace',301)]).length,2);
 assert.equal(group(Array.from({length:8},(_,index)=>event('a',index*150))).length,2);
 console.log('Spatial episode tests passed');
