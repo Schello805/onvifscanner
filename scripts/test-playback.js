@@ -155,8 +155,13 @@ async function main() {
     }
     assert.deepEqual(fragmentedProfile.boundaries, [0, 7.5, 15, 20]);
     assert.equal(fragmentedProfile.copyVideo, true);
+    assert.equal(fragmentedProfile.offsets.length, 4);
     const fragment = await hls.recordingSegment(fragmented, 1);
     assert.deepEqual(frameHashes(['-i', fragment]), frameHashes(['-ss', String(fragmentedProfile.boundaries[1]), '-i', fragmented]));
+    const tail = await hls.recordingSegment(fragmented, 2);
+    assert.deepEqual(frameHashes(['-i', tail]), frameHashes(['-ss', '15', '-i', fragmented]));
+    const tailStart = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=start_time', '-of', 'csv=p=0', tail]);
+    assert.ok(Math.abs(Number(tailStart) - 15) < 0.1);
     console.log('Playback timing, clip boundaries and FFmpeg compatibility tests passed.');
   } finally {
     if (previousCache === undefined) delete process.env.PLAYBACK_CACHE_DIR;

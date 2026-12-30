@@ -218,10 +218,20 @@ function Slot({ source, active, mediaRef, startPosition, rate, playRequested, sc
 
   useEffect(() => {
     if (!active || !source) return;
-    const timer = window.setTimeout(() => {
-      if (!recovering.current && elementRef.current && elementRef.current.readyState < 2) fallbackActionRef.current?.();
-    }, 15_000);
-    return () => window.clearTimeout(timer);
+    let timer: number;
+    const arm = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!recovering.current && elementRef.current && elementRef.current.readyState < 2) fallbackActionRef.current?.();
+      }, 15_000);
+    };
+    const controller = controllerRef.current;
+    controller?.once(Hls.Events.MANIFEST_PARSED, arm);
+    arm();
+    return () => {
+      controller?.off(Hls.Events.MANIFEST_PARSED, arm);
+      window.clearTimeout(timer);
+    };
   }, [active, source]);
 
   useEffect(() => {

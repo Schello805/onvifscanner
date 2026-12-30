@@ -16,6 +16,7 @@ type SegmentJob = {
 };
 
 type Profile = {
+  offsets?: number[];
   duration: number;
   copyVideo: boolean;
   boundaries: number[];
@@ -116,7 +117,7 @@ async function cleanSegments(directory: string) {
 async function sourceKey(source: string, compatibility = false) {
   const stat = await fs.stat(source);
   return createHash("sha256")
-    .update(`hls-v2:${source}:${stat.size}:${stat.mtimeMs}${compatibility ? ":compatible" : ""}`)
+    .update(`hls-v3:${source}:${stat.size}:${stat.mtimeMs}${compatibility ? ":compatible" : ""}`)
     .digest("hex");
 }
 
@@ -188,7 +189,7 @@ function parseBoxHeader(buf: Buffer, offset: number, limit: number): BoxHeader |
  * Reads only MP4 container headers (`moov` + `moof` metadata boxes) and skips all `mdat` payloads,
  * reducing 15-minute NAS/SMB clip inspection from 10–35s (`ffprobe -show_packets`) to ~5–150ms.
  */
-async function readMp4VideoKeyframes(source: string, fragment: { duration?: number }): Promise<number[] | null> {
+async function readMp4VideoKeyframes(source: string, fragment: { duration?: number; offsets?: Map<number, number> }): Promise<number[] | null> {
   if (!/\.(?:mp4|m4s|mov)$/i.test(source)) return null;
   const fh = await fs.open(source, "r").catch(() => null);
   if (!fh) return null;
@@ -435,6 +436,8 @@ async function readMp4VideoKeyframes(source: string, fragment: { duration?: numb
     const CHUNK_SIZE = 4096;
     const chunkBuf = Buffer.allocUnsafe(CHUNK_SIZE);
     let fragPos = firstMoofOffset;
+    const starts = new Map<number, number>();
+    let relocatable = firstMoofOffset <= 1024 * 1024;
 
     while (fragPos + 8 <= fileSize) {
       const toRead = Math.min(CHUNK_SIZE, fileSize - fragPos);
@@ -457,6 +460,7 @@ async function readMp4VideoKeyframes(source: string, fragment: { duration?: numb
       }
 
       if (type === "moof") {
+        let firstVideoSample = true;
         let moofBuf: Buffer;
         if (boxSize <= bytesRead) {
           moofBuf = chunkBuf.subarray(0, boxSize);
@@ -490,6 +494,7 @@ async function readMp4VideoKeyframes(source: string, fragment: { duration?: numb
 
               if (rBox.type === "tfhd" && rBody + 8 <= rEnd) {
                 const tfFlags = moofBuf.readUInt32BE(rBody) & 0xffffff;
+                if (tfFlags & 1) relocatable = false;
                 trafTrackId = moofBuf.readUInt32BE(rBody + 4);
                 let p = rBody + 8;
                 if (tfFlags & 0x000001) p += 8;
@@ -566,7 +571,9 @@ async function readMp4VideoKeyframes(source: string, fragment: { duration?: numb
                   const isNonSync = (sFlags & 0x00010000) !== 0 || ((sFlags >>> 24) & 0x3) === 1;
                   if (!isNonSync) {
                     keyframePts.push(pts);
+                    if (firstVideoSample) starts.set(pts, fragPos);
                   }
+                  firstVideoSample = false;
                   currentDts += dur;
                 }
               }
@@ -604,6 +611,11 @@ async function readMp4VideoKeyframes(source: string, fragment: { duration?: numb
     const duration = (endPts - minPts) / timescale;
     if (standardAvc && fragPos === fileSize && duration > 0 && duration < 86400 && keyframePts[0] === minPts) {
       fragment.duration = duration;
+      if (relocatable && starts.get(minPts) === firstMoofOffset) {
+        fragment.offsets = new Map();
+        for (const [pts, offset] of starts) fragment.offsets.set((pts - minPts) / timescale, offset);
+        fragment.offsets.set(duration, fileSize);
+      }
     }
     return keyframePts
       .map((pts) => (pts - minPts) / timescale)
@@ -636,9 +648,14 @@ export async function recordingProfile(source: string, compatibility = false): P
       if (cached) return cached;
 
       const computed = await probeLimited(async () => {
-        const fragment: { duration?: number } = {};
+        const fragment: { duration?: number; offsets?: Map<number, number> } = {};
         let keyframes = await readMp4VideoKeyframes(source, fragment);
-        if (fragment.duration && keyframes) return copyProfile(fragment.duration, keyframes);
+        if (fragment.duration && keyframes) {
+          const profile = copyProfile(fragment.duration, keyframes);
+          const offsets = profile.boundaries.map(time => fragment.offsets?.get(time) ?? -1);
+          if (offsets.every((offset, index) => offset > (index ? offsets[index - 1] : 0))) profile.offsets = offsets;
+          return profile;
+        }
         const { stdout: headerStdout } = await run(
           "ffprobe",
           [
@@ -809,8 +826,9 @@ export async function recordingSegment(
     await fs.mkdir(directory, { recursive: true });
     await cleanSegments(directory);
     const temporary = `${destination}.${process.pid}.tmp`;
+    const windowFile = temporary + ".mp4";
     try {
-      await run(
+      const render = (input: string, seek: number) => run(
         "ffmpeg",
         [
           "-y",
@@ -821,9 +839,9 @@ export async function recordingSegment(
           "-threads",
           threads,
           "-ss",
-          String(start),
+          String(seek),
           "-i",
-          source,
+          input,
           "-t",
           String(length),
           "-map",
@@ -868,10 +886,34 @@ export async function recordingSegment(
         ],
         { timeout: 60_000, maxBuffer: 64 * 1024, signal: job.controller.signal }
       );
+      const offsets = profile.offsets;
+      if (offsets && offsets[index + 1] - offsets[index] <= 32 * 1024 ** 2) {
+        try {
+          const handle = await fs.open(source, "r");
+          try {
+            const header = Buffer.alloc(offsets[0]);
+            const payload = Buffer.alloc(offsets[index + 1] - offsets[index]);
+            if ((await handle.read(header, 0, header.length, 0)).bytesRead !== header.length ||
+                (await handle.read(payload, 0, payload.length, offsets[index])).bytesRead !== payload.length) {
+              throw new Error("Unvollständiges MP4-Fragment");
+            }
+            await fs.writeFile(windowFile, [header, payload], { signal: job.controller.signal });
+          } finally {
+            await handle.close();
+          }
+          await render(windowFile, 0);
+        } catch {
+          job.controller.signal.throwIfAborted();
+          await render(source, start);
+        }
+      } else {
+        await render(source, start);
+      }
       await fs.rename(temporary, destination);
       return destination;
     } finally {
       await fs.rm(temporary, { force: true });
+      if (profile.offsets) await fs.rm(windowFile, { force: true });
     }
   });
   job.promise = pending.finally(() => {
