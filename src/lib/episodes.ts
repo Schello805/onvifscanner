@@ -99,7 +99,7 @@ export function groupMotionEpisodes(events: EpisodeEventInput[], maxGapMs = 150_
       const from = prev.ev.cameraId;
       const to = next.ev.cameraId;
       const sameCamera = from === to;
-      if (gap > (sameCamera ? 2 * maxGapMs : maxGapMs)) continue;
+      if (gap > maxGapMs) continue;
       const weight = connection(pins,from,to);
       if (!weight || (weight < 1 && gap > 60_000)) continue;
       const known = cluster.slice().reverse().find(item=>item.kinds.size)?.kinds;
