@@ -7,6 +7,28 @@ const { publishHealth, addIncident, readOperationalState } = require('./operatio
 const { sendCameraNotification } = require('./ntfy');
 
 let verifier = null;
+let indexer;
+try {
+  indexer = require(require('node:path').resolve(process.env.NEXT_DIST_DIR || '.next', 'recording-index.cjs'));
+} catch (error) {
+  if (error.code !== 'MODULE_NOT_FOUND') console.warn('[Recording index]', error.message);
+}
+const queue = new Map();
+const lastQueued = new Map();
+let indexing = false;
+async function drainIndexes() {
+  if (indexing || !indexer) return;
+  indexing = true;
+  try {
+    while (queue.size && getLoadState().optionalWork && !await indexer.playbackBusy()) {
+      const [id, file] = queue.entries().next().value;
+      queue.delete(id);
+      await indexer.prepareRecordingIndex(file).catch(error => console.warn('[Recording index]', error.code));
+    }
+  } finally {
+    indexing = false;
+  }
+}
 function verifyVideo(filename) {
   if (verifier) return Promise.resolve({ checked: false });
   return new Promise(resolve => {
@@ -134,11 +156,16 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
       }
       const results = [];
       const notifications = [];
-      const selectedForVerification = cameras.length ? cameras[(verificationCursor++) % cameras.length].id : null;
+      const busy = await indexer?.playbackBusy();
+      const selectedForVerification = cameras.length && !busy ? cameras[(verificationCursor++) % cameras.length].id : null;
       for (const camera of cameras) {
         const observation = { ...observations.get(camera.id), mtxAlive, paths: paths.filter(item => [camera.id, camera.id + '_live', camera.id + '_sub'].includes(item.name)) };
         const closed = (observation.files || []).find((file, index) => file.duration || index > 0);
         const fingerprint = closed ? closed.fullPath + ':' + closed.size + ':' + closed.mtimeMs : '';
+        if (indexer && closed?.duration && closed.fullPath && queue.size < 512 && lastQueued.get(camera.id) !== fingerprint) {
+          queue.set(fingerprint, closed.fullPath);
+          lastQueued.set(camera.id, fingerprint);
+        }
         if (closed && !verified.has(fingerprint) && getLoadState().optionalWork && camera.id === selectedForVerification) {
           const result = await verify(closed.fullPath);
           if (result.checked) { if (verified.size >= 256) verified.delete(verified.keys().next().value); verified.set(fingerprint, result.readable); }
@@ -162,6 +189,7 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
       const activeIds = new Set(cameras.map(camera => camera.id));
       for (const id of previous.keys()) if (!activeIds.has(id)) { previous.delete(id); issues.delete(id); }
       publish(results, now);
+      if (!busy) void drainIndexes();
       for (const entry of notifications) notificationQueue.set(entry.camera.id, entry);
       if (!notifying && notificationQueue.size) {
         notifying = true;

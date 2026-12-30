@@ -248,7 +248,7 @@ export async function POST(req: Request) {
             group: typeof cam.group === "string" ? cam.group.trim() || null : null,
             recordEnabled: Boolean(cam.recordEnabled),
             recordMode: RECORDING_MODES.includes(cam.recordMode) && cam.recordMode !== "off" ? cam.recordMode : (cam.recordEnabled ? 'motion' : 'off'),
-            recordSegmentMinutes: typeof cam.recordSegmentMinutes === "number" ? cam.recordSegmentMinutes : 15,
+            recordSegmentMinutes: typeof cam.recordSegmentMinutes === "number" ? cam.recordSegmentMinutes : 2,
             motionPreRollSeconds: typeof cam.motionPreRollSeconds === "number" ? cam.motionPreRollSeconds : 10,
             motionPostRollSeconds: typeof cam.motionPostRollSeconds === "number" ? cam.motionPostRollSeconds : 30,
             alarmCooldownSeconds: typeof cam.alarmCooldownSeconds === "number" ? Math.min(3600, Math.max(10, Math.round(cam.alarmCooldownSeconds))) : 30,

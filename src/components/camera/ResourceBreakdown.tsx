@@ -5,6 +5,8 @@ import type { ResourceSnapshot } from "@/lib/resourceUsage";
 import { appendResourceSample, normalizeResourceHistory, RESOURCE_INTERVAL_MS, type ResourcePoint } from "@/lib/resourceHistory";
 import { ResourceHistoryChart } from "./ResourceHistoryChart";
 
+type PlaybackSample = { at: number; ms: number; bytes: number; diskMs: number; status: string };
+
 function UsageBar({ label, value }: { label: string; value: number | null }) {
   return <div className="flex items-center gap-2">
     <span className="w-9">{label}</span>
@@ -16,7 +18,7 @@ function UsageBar({ label, value }: { label: string; value: number | null }) {
 }
 
 export function ResourceBreakdown({ active }: { active: boolean }) {
-  const [snapshot, setSnapshot] = useState<ResourceSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<(ResourceSnapshot & { playlist?: PlaybackSample; segment?: PlaybackSample }) | null>(null);
   const [failed, setFailed] = useState(false);
   const [history, setHistory] = useState<ResourcePoint[]>([]);
   const [now, setNow] = useState(0);
@@ -55,6 +57,26 @@ export function ResourceBreakdown({ active }: { active: boolean }) {
     {snapshot?.persistenceError && <p role="status" className="text-amber-300">Verlauf derzeit nur im Server-Arbeitsspeicher: Lokale Speicherung fehlgeschlagen. Dateirechte und freien Speicher im App-Datenverzeichnis prüfen.</p>}
     {!snapshot && !failed && <p>Messung wird geladen …</p>}
     {now > 0 && <ResourceHistoryChart points={history} now={now} backgroundCollection={snapshot?.backgroundCollection} />}
+    <section className="space-y-2 rounded-xl border border-slate-700 bg-slate-950/40 p-3">
+      <strong>Wiedergabe · letzte Serveranfragen</strong>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {(["playlist", "segment"] as const).map(kind => {
+          const sample = snapshot?.[kind];
+          return <div key={kind} className="rounded-lg bg-slate-800/60 p-3">
+            <div className="text-slate-300">{kind === "playlist" ? "Videoliste" : "Videosegment"}</div>
+            {sample ? <>
+              <div className="my-1 flex flex-wrap items-baseline gap-2">
+                <strong className={sample.ms > 2000 ? "text-lg text-amber-300" : "text-lg text-cyan-300"}>{sample.ms} ms</strong>
+                <span>{sample.status}</span>
+              </div>
+              <div className="text-slate-400">{new Date(sample.at).toLocaleString("de-DE")}
+                {sample.bytes > 0 && <> · {(sample.bytes / 1048576).toFixed(1)} MiB · Cache-Lesen {sample.diskMs} ms</>}
+              </div>
+            </> : <p className="text-slate-400">Noch keine Messung</p>}
+          </div>;
+        })}
+      </div>
+    </section>
     {snapshot?.groups.map(group => <div key={group.id} data-resource-group={group.id} className="space-y-2 rounded border border-slate-700 p-3">
       <strong>{group.label}</strong><span> · {group.processes} Prozess(e) · {(group.ramBytes / 1048576).toFixed(1)} MiB RSS</span>
       <UsageBar label="CPU" value={group.cpuPercent} /><UsageBar label="RAM" value={group.ramPercent} />

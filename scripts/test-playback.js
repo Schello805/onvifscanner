@@ -145,6 +145,15 @@ async function main() {
     assert.equal(await hls.recordingSegment(copySource, 0), sharedFile);
     const fragmented = path.join(directory, 'fragmented.mp4');
     execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', copySource, '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', fragmented]);
+    const indexDirectory = path.join(directory, 'index-build');
+    await require('./compile-capture-api').compileCaptureApi(process.cwd(), indexDirectory);
+    const indexer = require(path.join(indexDirectory, 'recording-index.cjs'));
+    await indexer.prepareRecordingIndex(fragmented);
+    const cachedPlayer = await loadTypescript('src/lib/recordingHls.ts', {
+      fs: { promises: { ...fs, open: async () => { throw new Error('Unexpected scan'); } } }
+    });
+    assert.equal((await cachedPlayer.recordingProfile(fragmented)).offsets.length, 4);
+    process.env.PLAYBACK_CACHE_DIR = path.join(directory, 'cold-cache');
     const previousPath = process.env.PATH;
     let fragmentedProfile;
     try {

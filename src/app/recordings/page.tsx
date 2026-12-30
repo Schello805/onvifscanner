@@ -824,8 +824,9 @@ export default function RecordingsConfigPage() {
                       onChange={(e) => handleUpdateCameraSegment(cam.id, Number(e.target.value))}
                       className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-rose-500"
                     >
+                      <option value="2">2 Minuten (Standard)</option>
                       <option value="5">5 Minuten</option>
-                      <option value="15">15 Minuten (Standard)</option>
+                      <option value="15">15 Minuten</option>
                       <option value="30">30 Minuten</option>
                       <option value="60">60 Minuten</option>
                     </select>

@@ -704,8 +704,9 @@ export function CameraEditModal({
                                 }
                                 className="glass-input rounded-lg px-2.5 py-1.5 text-xs outline-none bg-slate-900 text-white"
                               >
+                                <option value={2}>2 Minuten (Standard)</option>
                                 <option value={5}>5 Minuten</option>
-                                <option value={15}>15 Minuten (Standard)</option>
+                                <option value={15}>15 Minuten</option>
                                 <option value={30}>30 Minuten</option>
                                 <option value={60}>60 Minuten</option>
                               </select>

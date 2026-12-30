@@ -38,6 +38,14 @@ Der Aufnahmeprozess prüft verzögerte Freigaben nach. Ohne Platzgewinn folgen n
 
 Neue Aufnahmeziele starten mit 50 GB Puffer. Bestehende Werte bleiben erhalten: unter Speicher → Speicherziel anpassen auf 50 GB setzen. Bei aktivierter Automatik wird jede Minute der verfügbare Platz geprüft, die Altersregel separat alle 15 Minuten. Bei unterschrittenem Puffer werden die ältesten Clips unabhängig von der sonstigen Belegung gelöscht (mindestens fünf Minuten seit letzter Änderung). Pro Durchlauf bis 200 Clips oder bis 1 GiB erreicht ist. Ohne messbaren Platzgewinn pausiert der laufende Wächter für das Ziel, bis wieder mehr Platz verfügbar ist oder der Dienst neu startet. Kritische ntfy-Warnungen unter 5 GB oder bei ENOSPC benötigen aktivierte Speicherwarnungen. ZFS-Snapshots werden nicht verändert.
 
+## Wiedergabe auf langsamen Aufnahmeplatten (0.38.5)
+
+Für neue Kameras auf der Monitorwand sind zwei Minuten pro Daueraufnahme voreingestellt. Bestehende Kameras behalten ihre Segmentlänge. Unter „Kamera bearbeiten → Segmentlänge“ lässt sie sich einzeln ändern. Der HLS-Player puffert bei normaler Geschwindigkeit rund 24 Sekunden, beim Verschieben und für den Folgeclip zunächst sechs.
+
+Der Aufnahme-Wächter bereitet bei freier Kapazität für neu abgeschlossene, unterstützte H.264-Clips einen Index vor. Während HLS-Anfragen und bis 35 Sekunden danach startet er keine weiteren Indexierungen oder optionalen Dekodierproben. Dateiwachstum und Speicherzustand werden weiter geprüft. Der Cache liegt standardmäßig unter `data/playback-cache`; für Web- und Aufnahmedienst kann derselbe lokale SSD-Pfad über `PLAYBACK_CACHE_DIR` gesetzt werden. Der Indexcache wird nach sieben Tagen oder bei mehr als 128 MiB bereinigt (fünf Minuten Mindestalter bei Größenbereinigung).
+
+„Einstellungen → CPU & RAM“ zeigt die jeweils letzte serverseitige HLS-Vorbereitung und Segmentanfrage. Die Cache-Lesezeit misst nur das Lesen des fertigen Segments, nicht die Latenz der Aufnahmeplatte oder des Browsers.
+
 ## Neu in 0.32.0: Grundriss, Kameravergleich und Wiedergabe
 
 - **Episoden**: Unter Grundriss → Bearbeiten → Verbindungen anzeigen erscheinen automatische Nachbarn (cyan) und manuelle Verbindungen (gelb). Unter „Verbundene Kameras“ lassen sich Paare sperren oder mit „Auto“ zurücksetzen. Für dieselbe Kamera und Nachbarkameras gelten maximal 150 Sekunden Abstand. Kameras ohne direkte Verbindung können bis 60 Sekunden Abstand zusammengehören, wenn sie höchstens 42 Einheiten auf dem 100×100-Plan auseinanderliegen und ihre Objektgruppen nicht widersprüchlich sind. Manuelle Sperren bleiben wirksam. Ohne Position bleiben verschiedene Kameras getrennt. Episoden dauern maximal 15 Minuten und belegen keine tatsächliche Route.

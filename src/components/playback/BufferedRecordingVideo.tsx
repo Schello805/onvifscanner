@@ -129,7 +129,7 @@ function Slot({ source, active, mediaRef, startPosition, rate, playRequested, sc
       }
       hls = new Hls({
         startFragPrefetch: true,
-        maxBufferLength: scrubbingRef.current ? 6 : 12 * Math.max(1, rateRef.current),
+        maxBufferLength: scrubbingRef.current || !isActive.current ? 6 : 24 * Math.max(1, rateRef.current),
         maxMaxBufferLength: scrubbingRef.current ? 6 : 24 * Math.max(1, rateRef.current),
         maxBufferSize: 0,
         backBufferLength: 30,
@@ -241,8 +241,9 @@ function Slot({ source, active, mediaRef, startPosition, rate, playRequested, sc
       else elementRef.current.pause();
     }
     if (controllerRef.current) {
-      controllerRef.current.config.maxBufferLength = scrubbing ? 6 : 12 * Math.max(1, rate);
-      controllerRef.current.config.maxMaxBufferLength = scrubbing ? 6 : 24 * Math.max(1, rate);
+      const buffer = scrubbing || !active ? 6 : 24 * Math.max(1, rate);
+      controllerRef.current.config.maxBufferLength = buffer;
+      controllerRef.current.config.maxMaxBufferLength = buffer;
     }
   }, [active, rate, playRequested, scrubbing]);
 

@@ -31,7 +31,7 @@ const MAX_COPY_JOBS = Math.max(2, Math.min(4, cpuCount));
 const MAX_TRANSCODE_JOBS = Math.max(1, Math.min(2, Math.floor(cpuCount / 2) || 1));
 const TRANSCODE_THREADS = String(Math.max(1, Math.min(4, Math.ceil(cpuCount / MAX_TRANSCODE_JOBS))));
 
-let lastCleanup = 0;
+const lastCleanup = new Map<string, number>();
 
 function createLimiter(limit: number) {
   let active = 0;
@@ -89,25 +89,24 @@ function watchJob(job: SegmentJob, signal?: AbortSignal): Promise<string> {
 }
 
 async function cleanSegments(directory: string) {
-  if (Date.now() - lastCleanup < 60_000) return;
-  lastCleanup = Date.now();
+  const profiles = path.basename(directory) === "profiles";
+  if (Date.now() - (lastCleanup.get(directory) || 0) < (profiles ? 3600000 : 60000)) return;
+  lastCleanup.set(directory, Date.now());
   const entries = await fs.readdir(directory).catch(() => []);
-  const files = await Promise.all(
-    entries
-      .filter((entry) => /^[a-f0-9]{64}(?:-\d+\.ts|\.json)$/.test(entry))
-      .map(async (entry) => {
-        const filename = path.join(directory, entry);
-        const stat = await fs.stat(filename).catch(() => null);
-        return stat ? { filename, size: stat.size, modified: stat.mtimeMs } : null;
-      })
-  );
+  const files = [];
+  for (const entry of entries) {
+    if (!/^[a-f0-9]{64}(?:-\d+\.ts|\.json)$/.test(entry)) continue;
+    const filename = path.join(directory, entry);
+    const stat = await fs.stat(filename).catch(() => null);
+    if (stat) files.push({ filename, size: stat.size, modified: stat.mtimeMs });
+  }
   const sorted = files
     .filter((file): file is NonNullable<typeof file> => file !== null)
     .sort((first, second) => first.modified - second.modified);
   let bytes = sorted.reduce((sum, file) => sum + file.size, 0);
   for (const file of sorted) {
     const age = Date.now() - file.modified;
-    if (age > 86_400_000 || (bytes > 2 * 1024 ** 3 && age > 300_000)) {
+    if (age > (profiles ? 7 : 1) * 86_400_000 || (bytes > (profiles ? 128 : 2048) * 1024 ** 2 && age > 300_000)) {
       await fs.rm(file.filename, { force: true });
       bytes -= file.size;
     }
@@ -121,7 +120,7 @@ async function sourceKey(source: string, compatibility = false) {
     .digest("hex");
 }
 
-function getCacheBaseDir(): string {
+export function getCacheBaseDir(): string {
   return path.resolve(process.env.PLAYBACK_CACHE_DIR || "data/playback-cache");
 }
 
@@ -154,6 +153,7 @@ async function writeCachedProfile(key: string, profile: Profile): Promise<void> 
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(tmp, JSON.stringify(profile));
     await fs.rename(tmp, target);
+    void cleanSegments(dir).catch(() => undefined);
   } catch {
     await fs.rm(tmp, { force: true }).catch(() => undefined);
   }
@@ -628,6 +628,28 @@ async function readMp4VideoKeyframes(source: string, fragment: { duration?: numb
   }
 }
 
+export async function playbackBusy() {
+  const stat = await fs.stat(path.join(getCacheBaseDir(), "active")).catch(() => null);
+  return Boolean(stat && Date.now() - stat.mtimeMs < 35000);
+}
+
+async function indexedProfile(source: string) {
+  const fragment: { duration?: number; offsets?: Map<number, number> } = {};
+  const keyframes = await readMp4VideoKeyframes(source, fragment);
+  if (!fragment.duration || !keyframes) return { profile: null, keyframes };
+  const profile = copyProfile(fragment.duration, keyframes);
+  const offsets = profile.boundaries.map(time => fragment.offsets?.get(time) ?? -1);
+  if (offsets.every((offset, index) => offset > (index ? offsets[index - 1] : 0))) profile.offsets = offsets;
+  return { profile, keyframes };
+}
+
+export async function prepareRecordingIndex(source: string) {
+  const key = await sourceKey(source);
+  if (await readCachedProfile(key)) return;
+  const { profile } = await indexedProfile(source);
+  if (profile && key === await sourceKey(source)) await writeCachedProfile(key, profile);
+}
+
 export async function recordingProfile(source: string, compatibility = false): Promise<Profile> {
   if (compatibility) {
     const profile = await recordingProfile(source);
@@ -648,14 +670,9 @@ export async function recordingProfile(source: string, compatibility = false): P
       if (cached) return cached;
 
       const computed = await probeLimited(async () => {
-        const fragment: { duration?: number; offsets?: Map<number, number> } = {};
-        let keyframes = await readMp4VideoKeyframes(source, fragment);
-        if (fragment.duration && keyframes) {
-          const profile = copyProfile(fragment.duration, keyframes);
-          const offsets = profile.boundaries.map(time => fragment.offsets?.get(time) ?? -1);
-          if (offsets.every((offset, index) => offset > (index ? offsets[index - 1] : 0))) profile.offsets = offsets;
-          return profile;
-        }
+        const indexed = await indexedProfile(source);
+        if (indexed.profile) return indexed.profile;
+        let keyframes = indexed.keyframes;
         const { stdout: headerStdout } = await run(
           "ffprobe",
           [
@@ -824,7 +841,7 @@ export async function recordingSegment(
   const pending = schedule(async () => {
     job.controller.signal.throwIfAborted();
     await fs.mkdir(directory, { recursive: true });
-    await cleanSegments(directory);
+    void cleanSegments(directory).catch(() => undefined);
     const temporary = `${destination}.${process.pid}.tmp`;
     const windowFile = temporary + ".mp4";
     try {
