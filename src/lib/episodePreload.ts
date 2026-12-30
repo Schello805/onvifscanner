@@ -227,7 +227,7 @@ export async function prewarmStation(
 
 /**
  * Lightweight hover/touch prewarm for an episode card:
- * resolves clip IDs and pre-warms station 1 (2 segments) + station 2 (1 segment).
+ * resolves clip IDs without starting competing video requests.
  */
 export async function prewarmEpisode(episode: MotionEpisode): Promise<void> {
   const stations = [...episode.events].sort(
@@ -235,16 +235,5 @@ export async function prewarmEpisode(episode: MotionEpisode): Promise<void> {
   );
   if (stations.length === 0) return;
 
-  const resolved = await resolveEpisodeStations(stations);
-  // Pre-warm station 1 immediately, then station 2
-  const first = resolved[stations[0].id];
-  if (first?.status === "video") {
-    await prewarmStation(first, 2);
-  }
-  if (stations[1]) {
-    const second = resolved[stations[1].id];
-    if (second?.status === "video") {
-      void prewarmStation(second, 1);
-    }
-  }
+  await resolveEpisodeStations(stations);
 }

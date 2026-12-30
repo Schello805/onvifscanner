@@ -643,6 +643,7 @@ export default function CameraWallPage() {
     let nextIndex = 0;
     const workers = Array.from({ length: Math.min(4, cameraList.length) }, async () => {
       while (nextIndex < cameraList.length) {
+        if (!fresh && document.querySelector("[data-episode-player]")) return;
         const camera = cameraList[nextIndex++];
         if (!liveCamerasRef.current.has(camera.id)) await loadCamera(camera, fresh);
       }

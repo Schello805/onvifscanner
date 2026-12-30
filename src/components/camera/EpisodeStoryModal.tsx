@@ -170,25 +170,17 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
     };
   }, [stations]);
 
-  // Background pre-warm for upcoming stations (i+1, i+2) so camera switches feel instant
   useEffect(() => {
-    if (Object.keys(resolvedMap).length === 0) return;
+    if (!videoReady || activeIndex + 1 >= stations.length) return;
     const controller = new AbortController();
 
     async function prewarmUpcoming() {
-      const upcomingIndices = [activeIndex + 1, activeIndex + 2].filter(
-        (idx) => idx < stations.length
-      );
-      for (const idx of upcomingIndices) {
-        if (controller.signal.aborted) break;
-        const st = stations[idx];
-        if (!st) continue;
-        const resolved = resolvedMap[st.id];
-        if (resolved?.status !== "video") continue;
-        const ok = await prewarmStation(resolved, idx === activeIndex + 1 ? 2 : 1, controller.signal);
-        if (ok && !controller.signal.aborted) {
-          setPreloadedIds((prev) => (prev[st.id] ? prev : { ...prev, [st.id]: true }));
-        }
+      const st = stations[activeIndex + 1];
+      const resolved = resolvedMap[st.id];
+      if (resolved?.status !== "video") return;
+      const ok = await prewarmStation(resolved, 1, controller.signal);
+      if (ok && !controller.signal.aborted) {
+        setPreloadedIds((prev) => (prev[st.id] ? prev : { ...prev, [st.id]: true }));
       }
     }
 
@@ -198,7 +190,7 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [activeIndex, resolvedMap, stations]);
+  }, [activeIndex, resolvedMap, stations, videoReady]);
 
   // Keep active filmstrip thumbnail scrolled into view
   useEffect(() => {
@@ -243,6 +235,13 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
       const hls = new Hls({
         enableWorker: true,
         startPosition: startAt,
+        manifestLoadPolicy: {
+          default: {
+            ...Hls.DefaultConfig.manifestLoadPolicy.default,
+            timeoutRetry: null,
+            errorRetry: null,
+          },
+        },
         startFragPrefetch: true,
         maxBufferLength: 20,
         backBufferLength: 10,
@@ -353,6 +352,7 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
       className="fixed inset-0 z-[200000] flex items-center justify-center bg-black/85 p-2 sm:p-4 backdrop-blur-md"
       onClick={onClose}
       role="dialog"
+      data-episode-player
       aria-modal="true"
       aria-label={`Episode ${episode.routeLabel}`}
     >

@@ -145,7 +145,15 @@ async function main() {
     assert.equal(await hls.recordingSegment(copySource, 0), sharedFile);
     const fragmented = path.join(directory, 'fragmented.mp4');
     execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', copySource, '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', fragmented]);
-    const fragmentedProfile = await hls.recordingProfile(fragmented);
+    const previousPath = process.env.PATH;
+    let fragmentedProfile;
+    try {
+      process.env.PATH = directory;
+      fragmentedProfile = await hls.recordingProfile(fragmented);
+    } finally {
+      process.env.PATH = previousPath;
+    }
+    assert.deepEqual(fragmentedProfile.boundaries, [0, 7.5, 15, 20]);
     assert.equal(fragmentedProfile.copyVideo, true);
     const fragment = await hls.recordingSegment(fragmented, 1);
     assert.deepEqual(frameHashes(['-i', fragment]), frameHashes(['-ss', String(fragmentedProfile.boundaries[1]), '-i', fragmented]));

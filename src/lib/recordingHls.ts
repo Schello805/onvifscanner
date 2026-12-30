@@ -188,7 +188,7 @@ function parseBoxHeader(buf: Buffer, offset: number, limit: number): BoxHeader |
  * Reads only MP4 container headers (`moov` + `moof` metadata boxes) and skips all `mdat` payloads,
  * reducing 15-minute NAS/SMB clip inspection from 10–35s (`ffprobe -show_packets`) to ~5–150ms.
  */
-async function readMp4VideoKeyframes(source: string): Promise<number[] | null> {
+async function readMp4VideoKeyframes(source: string, fragment: { duration?: number }): Promise<number[] | null> {
   if (!/\.(?:mp4|m4s|mov)$/i.test(source)) return null;
   const fh = await fs.open(source, "r").catch(() => null);
   if (!fh) return null;
@@ -242,6 +242,7 @@ async function readMp4VideoKeyframes(source: string): Promise<number[] | null> {
     const moovHdr = parseBoxHeader(moovBuf, 0, moovBuf.length);
     if (!moovHdr) return null;
 
+    let standardAvc = false;
     const trexDefaults = new Map<number, { duration: number; flags: number }>();
     let videoTrack: {
       trackId: number;
@@ -319,7 +320,20 @@ async function readMp4VideoKeyframes(source: string): Promise<number[] | null> {
                       const sBody = sPos + sBox.headerSize;
                       const sEnd = sPos + sBox.boxSize;
 
-                      if (sBox.type === "stts" && sBody + 8 <= sEnd) {
+                      if (isVideo && sBox.type === "stsd" && sBody + 16 <= sEnd) {
+                        const entry = parseBoxHeader(moovBuf, sBody + 8, sEnd);
+                        if (entry?.type === "avc1" && moovBuf.readUInt32BE(sBody + 4) === 1) {
+                          const end = sBody + 8 + entry.boxSize;
+                          for (let offset = sBody + 8 + entry.headerSize + 78; offset + 8 <= end;) {
+                            const box = parseBoxHeader(moovBuf, offset, end);
+                            if (!box) break;
+                            if (box.type === "avcC" && box.boxSize >= box.headerSize + 2) {
+                              standardAvc = [66, 77, 100].includes(moovBuf[offset + box.headerSize + 1]);
+                            }
+                            offset += box.boxSize;
+                          }
+                        }
+                      } else if (sBox.type === "stts" && sBody + 8 <= sEnd) {
                         const count = moovBuf.readUInt32BE(sBody + 4);
                         let p = sBody + 8;
                         for (let k = 0; k < count && p + 8 <= sEnd; k += 1) {
@@ -410,11 +424,12 @@ async function readMp4VideoKeyframes(source: string): Promise<number[] | null> {
     }
 
     // Case 2: Fragmented MP4 (`fmp4` - MediaMTX recordings & frag_keyframe MP4s)
-    if (firstMoofOffset === null) return null;
+    if (firstMoofOffset === null || !standardAvc) return null;
 
     const trex = trexDefaults.get(trackId) ?? { duration: 0, flags: 0 };
     const keyframePts: number[] = [];
     let minPts = Infinity;
+    let endPts = -Infinity;
     let currentDts = 0;
 
     const CHUNK_SIZE = 4096;
@@ -541,11 +556,12 @@ async function readMp4VideoKeyframes(source: string): Promise<number[] | null> {
                   let cto = 0;
                   if (hasCto) {
                     if (p + 4 > trun.end) break;
-                    cto = moofBuf.readInt32BE(p);
+                    cto = moofBuf[trun.start] === 1 ? moofBuf.readInt32BE(p) : moofBuf.readUInt32BE(p);
                     p += 4;
                   }
 
                   const pts = currentDts + cto;
+                  endPts = Math.max(endPts, pts + dur);
                   if (pts < minPts) minPts = pts;
                   const isNonSync = (sFlags & 0x00010000) !== 0 || ((sFlags >>> 24) & 0x3) === 1;
                   if (!isNonSync) {
@@ -585,6 +601,10 @@ async function readMp4VideoKeyframes(source: string): Promise<number[] | null> {
     }
 
     if (keyframePts.length === 0 || !Number.isFinite(minPts)) return null;
+    const duration = (endPts - minPts) / timescale;
+    if (standardAvc && fragPos === fileSize && duration > 0 && duration < 86400 && keyframePts[0] === minPts) {
+      fragment.duration = duration;
+    }
     return keyframePts
       .map((pts) => (pts - minPts) / timescale)
       .filter((t) => Number.isFinite(t) && t >= 0)
@@ -616,7 +636,9 @@ export async function recordingProfile(source: string, compatibility = false): P
       if (cached) return cached;
 
       const computed = await probeLimited(async () => {
-        // 1. Fast header-only probe (~15-35ms, does NOT read video packets!)
+        const fragment: { duration?: number } = {};
+        let keyframes = await readMp4VideoKeyframes(source, fragment);
+        if (fragment.duration && keyframes) return copyProfile(fragment.duration, keyframes);
         const { stdout: headerStdout } = await run(
           "ffprobe",
           [
@@ -659,9 +681,6 @@ export async function recordingProfile(source: string, compatibility = false): P
           return { duration, copyVideo, boundaries };
         }
 
-        // 2. For H.264 stream-copy: scan MP4/fMP4 box headers without reading mdat video payloads
-        let keyframes = await readMp4VideoKeyframes(source);
-
         // 3. Fallback for non-MP4 containers (e.g. .ts) or unusual MP4 layouts
         if (!keyframes || keyframes.length === 0) {
           const { stdout: pktStdout } = await run(
@@ -693,16 +712,7 @@ export async function recordingProfile(source: string, compatibility = false): P
             .sort((first, second) => first - second);
         }
 
-        for (const time of keyframes) {
-          if (
-            time >= boundaries[boundaries.length - 1] + SEGMENT_SECONDS - 0.001 &&
-            time < duration - 0.05
-          ) {
-            boundaries.push(time);
-          }
-        }
-        boundaries.push(duration);
-        return { duration, copyVideo, boundaries };
+        return copyProfile(duration, keyframes);
       });
 
       void writeCachedProfile(key, computed);
@@ -713,6 +723,17 @@ export async function recordingProfile(source: string, compatibility = false): P
     pending.catch(() => metadata.delete(key));
   }
   return pending;
+}
+
+function copyProfile(duration: number, keyframes: number[]): Profile {
+  const boundaries = [0];
+  for (const time of keyframes) {
+    if (time >= boundaries[boundaries.length - 1] + SEGMENT_SECONDS - 0.001 && time < duration - 0.05) {
+      boundaries.push(time);
+    }
+  }
+  boundaries.push(duration);
+  return { duration, copyVideo: true, boundaries };
 }
 
 export async function recordingDuration(source: string): Promise<number> {
