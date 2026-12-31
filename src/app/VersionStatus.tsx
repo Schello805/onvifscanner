@@ -283,9 +283,25 @@ export function VersionStatus(props: { currentVersion: string }) {
             version.currentVersion.replace(/^v/i, "") === expectedVersion.replace(/^v/i, "")
         );
 
-        // Check update status while the old server is still running (git pull updates package.json
-        // on disk BEFORE the service restarts, so versionChanged alone must NOT trigger a reload!)
-        let updateStillRunning = false;
+        // If the running server already reports the new built-in version, verify the page itself
+        // is reachable before reloading so Next.js chunks don't hit a half-started process.
+        if (versionChanged || reachedExpected) {
+          const pageProbe = await fetch(window.location.pathname || "/", {
+            cache: "no-store",
+            signal: requestController.signal,
+          }).catch(() => null);
+          if (pageProbe && pageProbe.ok) {
+            installedVersionRef.current = version.currentVersion;
+            checkControllerRef.current?.abort();
+            try { window.localStorage.removeItem(VERSION_CACHE_KEY); } catch {}
+            setUpdatePercent(100);
+            setUpdateMessage(`Version v${version.currentVersion} ist bereit! Lade neu…`);
+            window.setTimeout(() => window.location.reload(), 400);
+            return;
+          }
+        }
+
+        // Check update status while the old server is still running
         if (!serverWasOffline) {
           try {
             const updateStatusRes = await fetch(`/api/update?ts=${Date.now()}`, {
@@ -294,7 +310,6 @@ export function VersionStatus(props: { currentVersion: string }) {
             });
             if (updateStatusRes.ok) {
               const statusData = (await updateStatusRes.json()) as { isRunning?: boolean; lastLog?: string };
-              updateStillRunning = Boolean(statusData.isRunning);
               if (statusData.lastLog) {
                 setUpdatePercent((prev) => Math.max(prev, estimateProgressPercent(statusData.lastLog!, false, checkCount)));
                 const lines = statusData.lastLog.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -324,8 +339,7 @@ export function VersionStatus(props: { currentVersion: string }) {
           } catch {}
         }
 
-        // Only reload once the service actually restarted (was offline and is now stably back)
-        // OR the update script finished cleanly and the new version is served stably.
+        // If the server went offline and came back without a version change, require 2 stable checks + page probe
         if (serverWasOffline) {
           consecutiveSuccessfulChecks += 1;
           setUpdatePercent(consecutiveSuccessfulChecks >= 2 ? 100 : 96);
@@ -335,7 +349,6 @@ export function VersionStatus(props: { currentVersion: string }) {
               : "Dienst ist wieder online – warte auf vollständigen Start…"
           );
           if (consecutiveSuccessfulChecks >= 2) {
-            // Verify main HTML is also reachable before triggering full reload
             const pageProbe = await fetch(window.location.pathname || "/", {
               cache: "no-store",
               signal: requestController.signal,
@@ -348,19 +361,6 @@ export function VersionStatus(props: { currentVersion: string }) {
               return;
             }
             consecutiveSuccessfulChecks = 1;
-          }
-        } else if ((versionChanged || reachedExpected) && !updateStillRunning && checkCount > 4) {
-          consecutiveSuccessfulChecks += 1;
-          setUpdatePercent(98);
-          setUpdateMessage(`Version v${version.currentVersion} erkannt – prüfe Stabilität…`);
-          if (consecutiveSuccessfulChecks >= 2) {
-            installedVersionRef.current = version.currentVersion;
-            checkControllerRef.current?.abort();
-            try { window.localStorage.removeItem(VERSION_CACHE_KEY); } catch {}
-            setUpdatePercent(100);
-            setUpdateMessage(`Version v${version.currentVersion} ist bereit! Lade neu…`);
-            window.setTimeout(() => window.location.reload(), 400);
-            return;
           }
         } else if (checkCount <= 2) {
           setUpdateMessage("Update wird im Hintergrund vorbereitet…");
