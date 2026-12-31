@@ -98,27 +98,9 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
   const [resolvedMap, setResolvedMap] = useState<Record<string, ResolvedStation>>({});
   const [preloadedIds, setPreloadedIds] = useState<Record<string, boolean>>({});
   const [diskReadMetric, setDiskReadMetric] = useState<DiskReadMetric | null>(null);
-  const [diskReadVisible, setDiskReadVisible] = useState(false);
-  const diskReadTimerRef = useRef<number | null>(null);
 
   const recordDiskRead = useCallback((metric: DiskReadMetric) => {
     setDiskReadMetric(metric);
-    setDiskReadVisible(true);
-    if (diskReadTimerRef.current !== null) {
-      window.clearTimeout(diskReadTimerRef.current);
-    }
-    diskReadTimerRef.current = window.setTimeout(() => {
-      setDiskReadVisible(false);
-      diskReadTimerRef.current = null;
-    }, 3000);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (diskReadTimerRef.current !== null) {
-        window.clearTimeout(diskReadTimerRef.current);
-      }
-    };
   }, []);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -611,7 +593,7 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
                   </div>
                 </div>
               )}
-              {videoReady && diskReadMetric && diskReadVisible && (
+              {videoReady && diskReadMetric && (
                 <div
                   className={`pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md bg-black/65 border border-white/10 px-2 py-0.5 font-mono text-[10px] tabular-nums backdrop-blur-sm opacity-85 ${diskReadSpeedTone(diskReadMetric.mbPerSec)}`}
                   title={`Festplatten-Lesegeschwindigkeit: ${formatDiskReadSpeed(diskReadMetric.mbPerSec)}`}

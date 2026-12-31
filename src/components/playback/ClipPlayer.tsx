@@ -298,28 +298,10 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
   } = pb;
 
   const [diskReadMetric, setDiskReadMetric] = useState<DiskReadMetric | null>(null);
-  const [diskReadVisible, setDiskReadVisible] = useState(false);
-  const diskReadTimerRef = useRef<number | null>(null);
 
   const handleDiskReadMetric = (metric: DiskReadMetric) => {
     setDiskReadMetric(metric);
-    setDiskReadVisible(true);
-    if (diskReadTimerRef.current !== null) {
-      window.clearTimeout(diskReadTimerRef.current);
-    }
-    diskReadTimerRef.current = window.setTimeout(() => {
-      setDiskReadVisible(false);
-      diskReadTimerRef.current = null;
-    }, 3000);
   };
-
-  useEffect(() => {
-    return () => {
-      if (diskReadTimerRef.current !== null) {
-        window.clearTimeout(diskReadTimerRef.current);
-      }
-    };
-  }, []);
 
   useEffect(() => {
     setBufferedRanges([]);
@@ -615,7 +597,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                   {playerPreparing && !playerError && !playerNeedsStart && (
                     <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-400 ml-1" />
                   )}
-                  {diskReadMetric && (playerPreparing || diskReadVisible) && !playerError && (
+                  {diskReadMetric && !playerError && (
                     <span
                       className={`inline-flex items-center gap-1 border-l border-white/15 pl-2 font-mono text-[10px] font-medium tabular-nums opacity-85 ${diskReadSpeedTone(diskReadMetric.mbPerSec)}`}
                       title={`Festplatten-Lesegeschwindigkeit: ${formatDiskReadSpeed(diskReadMetric.mbPerSec)} (${(diskReadMetric.bytes / (1024 * 1024)).toFixed(1)} MB in ${diskReadMetric.ms} ms)`}
