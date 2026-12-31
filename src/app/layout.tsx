@@ -80,6 +80,13 @@ function Footer() {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="de" data-theme="dracula" className="bg-slate-950 text-slate-100 overflow-x-hidden max-w-full">
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){var k="onvif_chunk_reload";window.addEventListener("error",function(e){var t=e&&e.target;if(t&&t.tagName==="SCRIPT"&&typeof t.src==="string"&&t.src.indexOf("/_next/static/")!==-1){try{var last=Number(sessionStorage.getItem(k)||0);if(Date.now()-last<15000)return;sessionStorage.setItem(k,String(Date.now()));}catch(_){}setTimeout(function(){window.location.reload();},2500);}},true);})();`,
+          }}
+        />
+      </head>
       <body className="bg-slate-950 text-slate-200 min-h-screen overflow-x-hidden max-w-full">
         <LanguageProvider>
           <ToastProvider>

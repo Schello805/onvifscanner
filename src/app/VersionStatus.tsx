@@ -278,18 +278,14 @@ export function VersionStatus(props: { currentVersion: string }) {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const version = (await response.json()) as VersionInfo;
         const versionChanged = version.currentVersion !== initialVersion;
+        const reachedExpected = Boolean(
+          expectedVersion &&
+            version.currentVersion.replace(/^v/i, "") === expectedVersion.replace(/^v/i, "")
+        );
 
-        if (versionChanged || (expectedVersion && version.currentVersion.replace(/^v/i, "") === expectedVersion.replace(/^v/i, ""))) {
-          installedVersionRef.current = version.currentVersion;
-          checkControllerRef.current?.abort();
-          try { window.localStorage.removeItem(VERSION_CACHE_KEY); } catch {}
-          setUpdatePercent(100);
-          setUpdateMessage(`Version v${version.currentVersion} ist bereit! Lade neu…`);
-          window.setTimeout(() => window.location.reload(), 350);
-          return;
-        }
-
-        // Check update log for live step progress while app continues running online
+        // Check update status while the old server is still running (git pull updates package.json
+        // on disk BEFORE the service restarts, so versionChanged alone must NOT trigger a reload!)
+        let updateStillRunning = false;
         if (!serverWasOffline) {
           try {
             const updateStatusRes = await fetch(`/api/update?ts=${Date.now()}`, {
@@ -298,6 +294,7 @@ export function VersionStatus(props: { currentVersion: string }) {
             });
             if (updateStatusRes.ok) {
               const statusData = (await updateStatusRes.json()) as { isRunning?: boolean; lastLog?: string };
+              updateStillRunning = Boolean(statusData.isRunning);
               if (statusData.lastLog) {
                 setUpdatePercent((prev) => Math.max(prev, estimateProgressPercent(statusData.lastLog!, false, checkCount)));
                 const lines = statusData.lastLog.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -327,12 +324,42 @@ export function VersionStatus(props: { currentVersion: string }) {
           } catch {}
         }
 
+        // Only reload once the service actually restarted (was offline and is now stably back)
+        // OR the update script finished cleanly and the new version is served stably.
         if (serverWasOffline) {
           consecutiveSuccessfulChecks += 1;
+          setUpdatePercent(consecutiveSuccessfulChecks >= 2 ? 100 : 96);
+          setUpdateMessage(
+            consecutiveSuccessfulChecks >= 2
+              ? `Version v${version.currentVersion} ist bereit! Lade neu…`
+              : "Dienst ist wieder online – warte auf vollständigen Start…"
+          );
+          if (consecutiveSuccessfulChecks >= 2) {
+            // Verify main HTML is also reachable before triggering full reload
+            const pageProbe = await fetch(window.location.pathname || "/", {
+              cache: "no-store",
+              signal: requestController.signal,
+            }).catch(() => null);
+            if (pageProbe && pageProbe.ok) {
+              installedVersionRef.current = version.currentVersion;
+              checkControllerRef.current?.abort();
+              try { window.localStorage.removeItem(VERSION_CACHE_KEY); } catch {}
+              window.setTimeout(() => window.location.reload(), 400);
+              return;
+            }
+            consecutiveSuccessfulChecks = 1;
+          }
+        } else if ((versionChanged || reachedExpected) && !updateStillRunning && checkCount > 4) {
+          consecutiveSuccessfulChecks += 1;
           setUpdatePercent(98);
-          setUpdateMessage("Dienst ist wieder online – Oberfläche wird aktualisiert…");
-          if (consecutiveSuccessfulChecks >= 1) {
-            window.setTimeout(() => window.location.reload(), 300);
+          setUpdateMessage(`Version v${version.currentVersion} erkannt – prüfe Stabilität…`);
+          if (consecutiveSuccessfulChecks >= 2) {
+            installedVersionRef.current = version.currentVersion;
+            checkControllerRef.current?.abort();
+            try { window.localStorage.removeItem(VERSION_CACHE_KEY); } catch {}
+            setUpdatePercent(100);
+            setUpdateMessage(`Version v${version.currentVersion} ist bereit! Lade neu…`);
+            window.setTimeout(() => window.location.reload(), 400);
             return;
           }
         } else if (checkCount <= 2) {
