@@ -124,6 +124,10 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const filmstripRef = useRef<HTMLDivElement | null>(null);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
 
   const currentEvent = stations[activeIndex] ?? stations[0];
   const currentResolved: ResolvedStation = currentEvent
@@ -247,21 +251,69 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
       return;
     }
 
-    const hlsUrl = `/api/nvr/recordings/hls?clipId=${encodeURIComponent(currentResolved.clipId)}`;
+    const clipId = currentResolved.clipId;
+    const hlsUrl = `/api/nvr/recordings/hls?clipId=${encodeURIComponent(clipId)}`;
     const startAt = currentResolved.seekOffsetSec;
-    video.muted = muted;
+    video.muted = mutedRef.current;
+
+    let cancelled = false;
+    let usedCompat = false;
+    let usedDirectFallback = false;
+    let watchdogTimer: number | null = null;
+
+    const clearWatchdog = () => {
+      if (watchdogTimer !== null) {
+        window.clearTimeout(watchdogTimer);
+        watchdogTimer = null;
+      }
+    };
+
+    const alignToBufferedRange = () => {
+      if (video.buffered.length === 0) return;
+      const bufStart = video.buffered.start(0);
+      const bufEnd = video.buffered.end(video.buffered.length - 1);
+      // If currentTime is stuck outside the buffered range (e.g. at 0 while buffer is at 132s..156s), snap inside
+      if (video.currentTime < bufStart - 0.5 || video.currentTime > bufEnd - 0.25) {
+        const target = Math.max(bufStart + 0.1, Math.min(bufEnd - 0.5, startAt));
+        try {
+          video.currentTime = target;
+        } catch {}
+      }
+    };
 
     const tryPlay = () => {
-      if (!playing) return;
+      if (cancelled || !playingRef.current) return;
+      alignToBufferedRange();
+      video.muted = mutedRef.current;
       video.play().catch(() => {
+        if (cancelled) return;
         // Autoplay fallback: ensure muted and retry once
         video.muted = true;
+        mutedRef.current = true;
         setMuted(true);
         video.play().catch(() => undefined);
       });
     };
 
-    if (Hls.isSupported()) {
+    const fallbackToDirectStream = () => {
+      if (cancelled || usedDirectFallback) return;
+      usedDirectFallback = true;
+      clearWatchdog();
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      video.src = `/api/nvr/recordings/stream?clipId=${encodeURIComponent(clipId)}#t=${Math.floor(startAt)}`;
+      video.load();
+      tryPlay();
+    };
+
+    const attachHls = (url: string) => {
+      if (cancelled) return;
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
       const hls = new Hls({
         enableWorker: true,
         startPosition: startAt,
@@ -277,29 +329,69 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
         backBufferLength: 10,
       });
       hlsRef.current = hls;
-      hls.loadSource(hlsUrl);
+      hls.loadSource(url);
       hls.attachMedia(video);
+
       hls.on(Hls.Events.FRAG_LOADED, (_ev, data) => {
         const metric = extractDiskReadMetric(data);
         if (metric) recordDiskRead(metric);
       });
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (Math.abs(video.currentTime - startAt) > 2) {
-          try {
-            video.currentTime = startAt;
-          } catch {}
-        }
-        tryPlay();
-      });
-      hls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (data.fatal) {
-          hls.destroy();
-          hlsRef.current = null;
-          // Fallback to direct MP4 stream if HLS fails
-          video.src = `/api/nvr/recordings/stream?clipId=${encodeURIComponent(currentResolved.clipId!)}#t=${Math.floor(startAt)}`;
+
+      hls.on(Hls.Events.FRAG_BUFFERED, () => {
+        if (cancelled) return;
+        alignToBufferedRange();
+        if (video.readyState >= 2) {
+          setVideoReady(true);
+          clearWatchdog();
           tryPlay();
         }
       });
+
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (cancelled) return;
+        // Arm a watchdog: if segments load but decoder stalls, recover or fall back to compatibility/direct stream
+        clearWatchdog();
+        watchdogTimer = window.setTimeout(() => {
+          if (cancelled || video.readyState >= 2) return;
+          alignToBufferedRange();
+          if (video.readyState >= 2) {
+            setVideoReady(true);
+            tryPlay();
+            return;
+          }
+          if (!usedCompat) {
+            usedCompat = true;
+            attachHls(`${hlsUrl}&compatibility=1`);
+          } else {
+            fallbackToDirectStream();
+          }
+        }, 4500);
+        tryPlay();
+      });
+
+      hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (!data.fatal || cancelled) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !usedCompat) {
+          usedCompat = true;
+          attachHls(`${hlsUrl}&compatibility=1`);
+          return;
+        }
+        fallbackToDirectStream();
+      });
+    };
+
+    const onReady = () => {
+      if (cancelled) return;
+      clearWatchdog();
+      setVideoReady(true);
+      tryPlay();
+    };
+
+    video.addEventListener("loadeddata", onReady);
+    video.addEventListener("canplay", onReady);
+
+    if (Hls.isSupported()) {
+      attachHls(hlsUrl);
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = hlsUrl;
       const onMeta = () => {
@@ -310,18 +402,19 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
       };
       video.addEventListener("loadedmetadata", onMeta, { once: true });
     } else {
-      video.src = `/api/nvr/recordings/stream?clipId=${encodeURIComponent(currentResolved.clipId)}#t=${Math.floor(startAt)}`;
-      tryPlay();
+      fallbackToDirectStream();
     }
 
     return () => {
+      cancelled = true;
+      clearWatchdog();
+      video.removeEventListener("loadeddata", onReady);
+      video.removeEventListener("canplay", onReady);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
       video.pause();
-      video.removeAttribute("src");
-      video.load();
     };
     // Intentionally re-run only when station or resolved clip changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -477,12 +570,14 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
           {currentResolved.status === "video" ? (
             <>
               <video
+                key={`${currentEvent.id}:${currentResolved.clipId ?? ""}`}
                 ref={videoRef}
                 className="h-full w-full object-contain bg-black"
                 playsInline
                 muted={muted}
                 poster={currentEvent.imageUrl || undefined}
                 onCanPlay={() => setVideoReady(true)}
+                onPlaying={() => setVideoReady(true)}
                 onTimeUpdate={handleVideoTimeUpdate}
                 onEnded={() => {
                   if (autoAdvance && activeIndex + 1 < stations.length) {
