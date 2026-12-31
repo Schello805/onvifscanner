@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ExternalLink,
   Film,
+  HardDrive,
   Layers,
   Loader2,
   Pause,
@@ -17,6 +18,12 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import {
+  diskReadSpeedTone,
+  extractDiskReadMetric,
+  formatDiskReadSpeed,
+  type DiskReadMetric,
+} from "@/lib/diskReadMetric";
 import {
   buildPlaybackDeepLink,
   type EpisodeEventInput,
@@ -90,6 +97,29 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
   const [videoReady, setVideoReady] = useState(false);
   const [resolvedMap, setResolvedMap] = useState<Record<string, ResolvedStation>>({});
   const [preloadedIds, setPreloadedIds] = useState<Record<string, boolean>>({});
+  const [diskReadMetric, setDiskReadMetric] = useState<DiskReadMetric | null>(null);
+  const [diskReadVisible, setDiskReadVisible] = useState(false);
+  const diskReadTimerRef = useRef<number | null>(null);
+
+  const recordDiskRead = useCallback((metric: DiskReadMetric) => {
+    setDiskReadMetric(metric);
+    setDiskReadVisible(true);
+    if (diskReadTimerRef.current !== null) {
+      window.clearTimeout(diskReadTimerRef.current);
+    }
+    diskReadTimerRef.current = window.setTimeout(() => {
+      setDiskReadVisible(false);
+      diskReadTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (diskReadTimerRef.current !== null) {
+        window.clearTimeout(diskReadTimerRef.current);
+      }
+    };
+  }, []);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -249,6 +279,10 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
       hlsRef.current = hls;
       hls.loadSource(hlsUrl);
       hls.attachMedia(video);
+      hls.on(Hls.Events.FRAG_LOADED, (_ev, data) => {
+        const metric = extractDiskReadMetric(data);
+        if (metric) recordDiskRead(metric);
+      });
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (Math.abs(video.currentTime - startAt) > 2) {
           try {
@@ -463,8 +497,25 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35">
                   <div className="inline-flex items-center gap-2 rounded-full bg-black/75 border border-white/15 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm">
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
-                    Clip wird geladen…
+                    <span>Clip wird geladen…</span>
+                    {diskReadMetric && (
+                      <span
+                        className={`inline-flex items-center gap-1 border-l border-white/15 pl-2 font-mono text-[10px] tabular-nums ${diskReadSpeedTone(diskReadMetric.mbPerSec)}`}
+                      >
+                        <HardDrive className="h-3 w-3 opacity-80" />
+                        {formatDiskReadSpeed(diskReadMetric.mbPerSec)}
+                      </span>
+                    )}
                   </div>
+                </div>
+              )}
+              {videoReady && diskReadMetric && diskReadVisible && (
+                <div
+                  className={`pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md bg-black/65 border border-white/10 px-2 py-0.5 font-mono text-[10px] tabular-nums backdrop-blur-sm opacity-85 ${diskReadSpeedTone(diskReadMetric.mbPerSec)}`}
+                  title={`Festplatten-Lesegeschwindigkeit: ${formatDiskReadSpeed(diskReadMetric.mbPerSec)}`}
+                >
+                  <HardDrive className="h-3 w-3 opacity-80" />
+                  {formatDiskReadSpeed(diskReadMetric.mbPerSec)}
                 </div>
               )}
             </>

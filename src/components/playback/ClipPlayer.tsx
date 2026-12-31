@@ -26,8 +26,14 @@ import {
   RotateCcw,
   RotateCw,
   Radio,
+  HardDrive,
   X,
 } from "lucide-react";
+import {
+  diskReadSpeedTone,
+  formatDiskReadSpeed,
+  type DiskReadMetric,
+} from "@/lib/diskReadMetric";
 import { formatSeconds, formatGermanDateLong } from "@/components/playback/playbackUtils";
 import type { CameraSimple, RecordingClip, MotionEvent } from "@/components/playback/playbackTypes";
 import type { PlaybackState } from "./usePlaybackPage";
@@ -291,6 +297,30 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
     togglePlay,
   } = pb;
 
+  const [diskReadMetric, setDiskReadMetric] = useState<DiskReadMetric | null>(null);
+  const [diskReadVisible, setDiskReadVisible] = useState(false);
+  const diskReadTimerRef = useRef<number | null>(null);
+
+  const handleDiskReadMetric = (metric: DiskReadMetric) => {
+    setDiskReadMetric(metric);
+    setDiskReadVisible(true);
+    if (diskReadTimerRef.current !== null) {
+      window.clearTimeout(diskReadTimerRef.current);
+    }
+    diskReadTimerRef.current = window.setTimeout(() => {
+      setDiskReadVisible(false);
+      diskReadTimerRef.current = null;
+    }, 3000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (diskReadTimerRef.current !== null) {
+        window.clearTimeout(diskReadTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     setBufferedRanges([]);
     setHasVideoFrame(false);
@@ -438,6 +468,7 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                     setPlayerPreparing(false);
                     setPlayerError(message);
                   }}
+                  onDiskReadMetric={handleDiskReadMetric}
                   autoPlay={pb.playbackIntentRef.current}
                   playsInline
                   muted={isMuted}
@@ -583,6 +614,15 @@ export function ClipPlayer({ pb }: { pb: PlaybackState }) {
                   )}
                   {playerPreparing && !playerError && !playerNeedsStart && (
                     <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-400 ml-1" />
+                  )}
+                  {diskReadMetric && (playerPreparing || diskReadVisible) && !playerError && (
+                    <span
+                      className={`inline-flex items-center gap-1 border-l border-white/15 pl-2 font-mono text-[10px] font-medium tabular-nums opacity-85 ${diskReadSpeedTone(diskReadMetric.mbPerSec)}`}
+                      title={`Festplatten-Lesegeschwindigkeit: ${formatDiskReadSpeed(diskReadMetric.mbPerSec)} (${(diskReadMetric.bytes / (1024 * 1024)).toFixed(1)} MB in ${diskReadMetric.ms} ms)`}
+                    >
+                      <HardDrive className="h-3 w-3 opacity-80" />
+                      {formatDiskReadSpeed(diskReadMetric.mbPerSec)}
+                    </span>
                   )}
                 </div>
 

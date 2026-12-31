@@ -31,8 +31,16 @@ export async function GET(request: Request) {
       diskMs = Date.now() - readStart;
       bytes = data.length;
       status = "OK";
+      const totalMs = Math.max(1, Date.now() - started);
+      const mbPerSec = (bytes / (1024 * 1024)) / (totalMs / 1000);
       return new Response(new Uint8Array(data), {
-        headers: { "Content-Type": "video/mp2t", "Cache-Control": "private, max-age=3600" },
+        headers: {
+          "Content-Type": "video/mp2t",
+          "Cache-Control": "private, max-age=3600",
+          "X-Disk-Read-MBps": mbPerSec.toFixed(2),
+          "X-Segment-Bytes": String(bytes),
+          "X-Read-Ms": String(Math.round(totalMs)),
+        },
       });
     }
     const profile = await recordingProfile(source, compatibility);

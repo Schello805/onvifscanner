@@ -2,6 +2,7 @@
 
 import Hls from "hls.js";
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type VideoHTMLAttributes } from "react";
+import { extractDiskReadMetric, type DiskReadMetric } from "@/lib/diskReadMetric";
 
 type Props = VideoHTMLAttributes<HTMLVideoElement> & {
   source: string;
@@ -15,9 +16,10 @@ type Props = VideoHTMLAttributes<HTMLVideoElement> & {
   scrubbing: boolean;
   onStreamError: (message: string) => void;
   onRecoveryStart: (position: number) => void;
+  onDiskReadMetric?: (metric: DiskReadMetric) => void;
 };
 
-function Slot({ source, active, mediaRef, startPosition, rate, playRequested, scrubbing, onStreamError, onRecoveryStart, attempt, nextSource, fallbackSource, ...props }: Props & { active: boolean }) {
+function Slot({ source, active, mediaRef, startPosition, rate, playRequested, scrubbing, onStreamError, onRecoveryStart, onDiskReadMetric, attempt, nextSource, fallbackSource, ...props }: Props & { active: boolean }) {
   const elementRef = useRef<HTMLVideoElement | null>(null);
   const controllerRef = useRef<Hls | null>(null);
   const sourceFailureRef = useRef<string | null>(null);
@@ -38,6 +40,8 @@ function Slot({ source, active, mediaRef, startPosition, rate, playRequested, sc
   isActive.current = active;
   const recoveryHandler = useRef(onRecoveryStart);
   recoveryHandler.current = onRecoveryStart;
+  const diskReadHandler = useRef(onDiskReadMetric);
+  diskReadHandler.current = onDiskReadMetric;
   const nativeErrorAction = useRef<(() => void) | null>(null);
   const restorePositionAction = useRef<(() => void) | null>(null);
   const readyAction = useRef<(() => void) | null>(null);
@@ -138,6 +142,11 @@ function Slot({ source, active, mediaRef, startPosition, rate, playRequested, sc
         manifestLoadPolicy: { default: { ...Hls.DefaultConfig.manifestLoadPolicy.default, maxTimeToFirstByteMs: 60_000, maxLoadTimeMs: 90_000 } },
       });
       controllerRef.current = hls;
+      hls.on(Hls.Events.FRAG_LOADED, (_, data) => {
+        if (!isActive.current) return;
+        const metric = extractDiskReadMetric(data);
+        if (metric) diskReadHandler.current?.(metric);
+      });
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal) return;
         const message = `Videodaten konnten nicht geladen werden (${data.details}${data.response?.code ? `, HTTP ${data.response.code}` : ""}). Bitte erneut starten.`;
