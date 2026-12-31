@@ -317,9 +317,12 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
       const hls = new Hls({
         enableWorker: true,
         startPosition: startAt,
+        fragLoadingTimeOut: 60_000,
         manifestLoadPolicy: {
           default: {
             ...Hls.DefaultConfig.manifestLoadPolicy.default,
+            maxTimeToFirstByteMs: 60_000,
+            maxLoadTimeMs: 90_000,
             timeoutRetry: null,
             errorRetry: null,
           },
@@ -335,6 +338,27 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
       hls.on(Hls.Events.FRAG_LOADED, (_ev, data) => {
         const metric = extractDiskReadMetric(data);
         if (metric) recordDiskRead(metric);
+        if (cancelled) return;
+        // Only arm the decoder-stall watchdog AFTER a segment actually finished downloading
+        // (never abort a slow 4K H.265 server transcode while it is still rendering!)
+        if (video.readyState < 2 && watchdogTimer === null) {
+          watchdogTimer = window.setTimeout(() => {
+            watchdogTimer = null;
+            if (cancelled || video.readyState >= 2) return;
+            alignToBufferedRange();
+            if (video.readyState >= 2) {
+              setVideoReady(true);
+              tryPlay();
+              return;
+            }
+            if (!usedCompat) {
+              usedCompat = true;
+              attachHls(`${hlsUrl}&compatibility=1`);
+            } else {
+              fallbackToDirectStream();
+            }
+          }, 4500);
+        }
       });
 
       hls.on(Hls.Events.FRAG_BUFFERED, () => {
@@ -349,23 +373,6 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (cancelled) return;
-        // Arm a watchdog: if segments load but decoder stalls, recover or fall back to compatibility/direct stream
-        clearWatchdog();
-        watchdogTimer = window.setTimeout(() => {
-          if (cancelled || video.readyState >= 2) return;
-          alignToBufferedRange();
-          if (video.readyState >= 2) {
-            setVideoReady(true);
-            tryPlay();
-            return;
-          }
-          if (!usedCompat) {
-            usedCompat = true;
-            attachHls(`${hlsUrl}&compatibility=1`);
-          } else {
-            fallbackToDirectStream();
-          }
-        }, 4500);
         tryPlay();
       });
 
