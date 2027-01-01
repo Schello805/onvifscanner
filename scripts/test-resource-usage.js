@@ -28,7 +28,7 @@ async function main() {
     };
     await processFixture(100, 1, 10, ['node', 'server.js']);
     await processFixture(200, 1, 20, ['node', 'scripts/capture-service.js']);
-    await processFixture(201, 200, 30, ['/usr/bin/mediamtx', 'secret-config']);
+    await processFixture(201, 200, 30, ['/usr/bin/mediamtx-v1.23.0', 'secret-config']);
     await processFixture(202, 100, 40, ['ffmpeg', '-i', 'rtsp://secret:password@camera', 'playback-cache/file']);
     await processFixture(999, 1, 900, ['unrelated']);
     const cpu = total => fs.writeFile(path.join(proc, 'stat'), `cpu ${total} 0 0 0 0 0 0 0 999\ncpu0 0\ncpu1 0\n`);

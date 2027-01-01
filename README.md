@@ -38,6 +38,12 @@ Der Aufnahmeprozess prüft verzögerte Freigaben nach. Ohne Platzgewinn folgen n
 
 Neue Aufnahmeziele starten mit 50 GB Puffer. Bestehende Werte bleiben erhalten: unter Speicher → Speicherziel anpassen auf 50 GB setzen. Bei aktivierter Automatik wird jede Minute der verfügbare Platz geprüft, die Altersregel separat alle 15 Minuten. Bei unterschrittenem Puffer werden die ältesten Clips unabhängig von der sonstigen Belegung gelöscht (mindestens fünf Minuten seit letzter Änderung). Pro Durchlauf bis 200 Clips oder bis 1 GiB erreicht ist. Ohne messbaren Platzgewinn pausiert der laufende Wächter für das Ziel, bis wieder mehr Platz verfügbar ist oder der Dienst neu startet. Kritische ntfy-Warnungen unter 5 GB oder bei ENOSPC benötigen aktivierte Speicherwarnungen. ZFS-Snapshots werden nicht verändert.
 
+## Aufnahmepuffer (0.38.20)
+
+Das Debian-LXC-Setup installiert MediaMTX 1.23.0 mit SHA-256-Prüfung als `mediamtx-v1.23.0` neben vorhandenen Versionen. Das App-Update über `scripts/debian-lxc/update.sh` führt das Setup aus, ein reiner Frontend-Build nicht. Die Kameraordner bleiben durch den MediaMTX-Platzhalter `%path` erhalten.
+
+Der Schreibpuffer ist auf 4096 Einträge eingestellt (über `MTX_WRITEQUEUESIZE` anpassbar, Zweierpotenz). Größere Puffer können bei Rückstau mehr RAM belegen. Unter **Einstellungen → CPU & RAM** stehen die seit Dienststart beobachteten Überlaufmeldungen und die zuletzt betroffenen Kameras. Für 60 Sekunden nach der letzten Meldung starten keine neuen optionalen Clipprüfungen oder Indexierungen und die Bewegungsanalyse läuft mit reduzierter Parallelität. Dauerhafte Engpässe können weiterhin zu Lücken führen.
+
 ## Wiedergabe auf langsamen Aufnahmeplatten (0.38.5)
 
 Für neue Kameras auf der Monitorwand sind zwei Minuten pro Daueraufnahme voreingestellt. Bestehende Kameras behalten ihre Segmentlänge. Unter „Kamera bearbeiten → Segmentlänge“ lässt sie sich einzeln ändern. Der HLS-Player puffert bei normaler Geschwindigkeit rund 24 Sekunden, beim Verschieben und für den Folgeclip zunächst sechs.

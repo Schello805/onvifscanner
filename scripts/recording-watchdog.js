@@ -3,6 +3,7 @@ const { effectiveRecordingMode, normalizeRecordingMode } = require('./recording-
 const { runStorageIO } = require('./storage-io');
 const { segmentStartedAt } = require('./motion-recorder');
 const { getLoadState } = require('./load-governor');
+const { underPressure } = require('./recording-pressure');
 const { publishHealth, addIncident, readOperationalState } = require('./operational-state');
 const { sendCameraNotification } = require('./ntfy');
 
@@ -20,7 +21,7 @@ async function drainIndexes() {
   if (indexing || !indexer) return;
   indexing = true;
   try {
-    while (queue.size && getLoadState().optionalWork && !await indexer.playbackBusy()) {
+    while (queue.size && !underPressure() && getLoadState().optionalWork && !await indexer.playbackBusy()) {
       const [id, file] = queue.entries().next().value;
       queue.delete(id);
       await indexer.prepareRecordingIndex(file).catch(error => console.warn('[Recording index]', error.code));
@@ -176,7 +177,7 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
       }
       const results = [];
       const notifications = [];
-      const busy = await indexer?.playbackBusy();
+      const busy = underPressure() || await indexer?.playbackBusy();
       const selectedForVerification = cameras.length && !busy ? cameras[(verificationCursor++) % cameras.length].id : null;
       for (const camera of cameras) {
         const observation = { ...observations.get(camera.id), mtxAlive, paths: paths.filter(item => [camera.id, camera.id + '_live', camera.id + '_sub'].includes(item.name)) };

@@ -10,7 +10,7 @@ function motionBufferDirectory(cameraId) {
 }
 
 function motionBufferRecordPattern(cameraId) {
-  return path.join(motionBufferDirectory(cameraId), '%Y-%m-%d_%H-%M-%S-%f');
+  return path.join(motionBufferRoot(), '%path', '%Y-%m-%d_%H-%M-%S-%f');
 }
 
 module.exports = { BUFFER_SEGMENT_SECONDS, motionBufferRoot, motionBufferDirectory, motionBufferRecordPattern };

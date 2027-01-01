@@ -27,19 +27,20 @@ async function until(check, timeout = 10_000) {
 async function main() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'onvif-rtsp-'));
   const port = await freePort();
-  const videoDirectory = path.join(directory, 'recordings');
+  const videoDirectory = path.join(directory, 'camera');
   await fs.mkdir(videoDirectory);
+  await fs.mkdir(path.join(directory, 'data'));
   const config = path.join(directory, 'mediamtx.yml');
   await fs.writeFile(config, [
     'logLevel: warn', 'rtsp: yes', `rtspAddress: 127.0.0.1:${port}`, 'protocols: [tcp]',
     'rtmp: no', 'hls: no', 'webrtc: no', 'srt: no', 'api: no', 'paths:', '  camera:',
     '    source: publisher', '    record: yes', '    recordFormat: fmp4', '    recordPartDuration: 1s',
     '    recordSegmentDuration: 5s', '    recordDeleteAfter: 0s',
-    `    recordPath: ${JSON.stringify(path.join(videoDirectory, '%Y-%m-%d_%H-%M-%S-%f'))}`,
+    `    recordPath: ${JSON.stringify(path.join(directory, '%path', '%Y-%m-%d_%H-%M-%S-%f'))}`,
     `    runOnRecordSegmentComplete: ${JSON.stringify(RECORDING_COMPLETE_COMMAND)}`, '',
   ].join('\n'));
   await fs.symlink(process.env.MEDIAMTX_BIN || path.resolve('mediamtx'), path.join(directory, 'mediamtx'));
-  const runtime = createMediaRuntime({ directory, environment: async () => ({ ...process.env, MTX_RTSPADDRESS: `127.0.0.1:${port}` }), spawnProcess: (binary, args, options) => spawn(binary, args, { ...options, env: { ...options.env, MTX_HLS: 'no' }, stdio: ['ignore', 'pipe', 'pipe'] }) });
+  const runtime = createMediaRuntime({ directory, environment: async () => ({ ...process.env, MTX_WRITEQUEUESIZE: '4096', MTX_MOQ: 'no', MTX_RTSPADDRESS: `127.0.0.1:${port}` }), spawnProcess: (binary, args, options) => spawn(binary, args, { ...options, env: { ...options.env, MTX_HLS: 'no' }, stdio: ['ignore', 'pipe', 'pipe'] }) });
   await runtime.start();
   const media = runtime.child;
   let log = '';

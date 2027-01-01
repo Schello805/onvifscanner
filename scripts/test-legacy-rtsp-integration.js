@@ -97,7 +97,7 @@ async function main() {
       id: 'legacy-camera', ip: '192.0.2.10', name: 'Testkamera', snapshotUris: '[]', streamUris: JSON.stringify([uri]),
     } });
     await fs.symlink(path.join(root, 'scripts'), path.join(directory, 'scripts'), 'dir');
-    const videoDirectory = path.join(databaseDirectory, 'recordings');
+    const videoDirectory = path.join(databaseDirectory, 'legacy-camera');
     await fs.mkdir(videoDirectory);
     const binary = process.env.MEDIAMTX_BIN || path.join(root, 'mediamtx');
     const upstreamConfig = path.join(directory, 'upstream.yml');
@@ -108,7 +108,7 @@ async function main() {
     ].join('\n'));
     const cleanEnvironment = { ...process.env };
     for (const key of Object.keys(cleanEnvironment)) if (key.startsWith('MTX_')) delete cleanEnvironment[key];
-    launch(binary, [upstreamConfig], { env: cleanEnvironment });
+    launch(binary, [upstreamConfig], { env: { ...cleanEnvironment, MTX_MOQ: 'no' } });
     await until(async () => fetch(`http://127.0.0.1:${upstreamApiPort}/v3/paths/list`).then(response => response.ok).catch(() => false));
     const produce = () => launch('ffmpeg', [
       '-hide_banner', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10',
@@ -130,7 +130,7 @@ async function main() {
       'rtmp: no', 'hls: no', 'webrtc: no', 'srt: no', 'paths:', '  legacy-camera:',
       ...Object.entries({
         ...settings, record: true, recordFormat: 'fmp4', recordPartDuration: '1s', recordSegmentDuration: '3s', recordDeleteAfter: '0s',
-        recordPath: path.join(videoDirectory, '%Y-%m-%d_%H-%M-%S-%f'), runOnRecordSegmentComplete: RECORDING_COMPLETE_COMMAND,
+        recordPath: path.join(databaseDirectory, '%path', '%Y-%m-%d_%H-%M-%S-%f'), runOnRecordSegmentComplete: RECORDING_COMPLETE_COMMAND,
       }).map(([key, value]) => `    ${key}: ${JSON.stringify(value)}`),
       '  broken-direct:', `    source: ${JSON.stringify(uri)}`, '    sourceOnDemand: false', '    rtspTransport: tcp',
       '  normal-direct:', `    source: rtsp://127.0.0.1:${upstreamPort}/camera`, '    sourceOnDemand: false', '    rtspTransport: tcp',

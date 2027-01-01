@@ -19,7 +19,7 @@ function parseStat(value) {
 
 function classify(argv, rootCategory) {
   const command = path.basename(argv[0] || '').toLowerCase();
-  if (command === 'mediamtx') return 'media';
+  if (/^mediamtx(?:-v\d+\.\d+\.\d+)?$/.test(command)) return 'media';
   if (command === 'tesseract') return 'analysis';
   if (argv.some(value => /storage-io-worker\.[cm]?js$/.test(value))) return 'storage';
   if (argv.some(value => /object-detector|license-plate|face-recognizer/.test(value))) return 'analysis';

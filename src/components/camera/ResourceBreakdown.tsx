@@ -19,7 +19,11 @@ function UsageBar({ label, value }: { label: string; value: number | null }) {
 }
 
 export function ResourceBreakdown({ active }: { active: boolean }) {
-  const [snapshot, setSnapshot] = useState<(ResourceSnapshot & { playlist?: PlaybackSample; segment?: PlaybackSample }) | null>(null);
+  const [snapshot, setSnapshot] = useState<(ResourceSnapshot & {
+    playlist?: PlaybackSample;
+    segment?: PlaybackSample;
+    pressure?: { startedAt: number; active: boolean; count: number; queueSize: number; cameras: { id: string; at: number }[] };
+  }) | null>(null);
   const [failed, setFailed] = useState(false);
   const [history, setHistory] = useState<ResourcePoint[]>([]);
   const [now, setNow] = useState(0);
@@ -55,7 +59,17 @@ export function ResourceBreakdown({ active }: { active: boolean }) {
   const groups = useListTools(snapshot?.groups || [], {
     CPU: group => group.cpuPercent, RAM: group => group.ramBytes, Prozesse: group => group.processes, Aufgabe: group => group.label,
   }, group => [group.label, group.processes ? "Aktiv" : "Pausiert"], true);
+  const pressure = snapshot?.pressure;
   return <section aria-label="Ressourcen nach Aufgabe" className="space-y-3">
+    {pressure && <section className={`space-y-2 rounded-xl border p-3 ${pressure.active ? "border-amber-500/60 bg-amber-950/30" : "border-slate-700 bg-slate-950/40"}`}>
+      <strong>Aufnahmepuffer · {pressure.queueSize} Einträge</strong>
+      <p>{pressure.count} Überlaufmeldungen seit {new Date(pressure.startedAt).toLocaleString("de-DE")}</p>
+      {pressure.active && <p role="status" className="text-amber-300">Schreibrückstau erkannt. Hintergrundprüfungen sind reduziert. Aufnahmelücken möglich.</p>}
+      {pressure.cameras.length > 0 && <details>
+        <summary className="cursor-pointer text-cyan-300">Betroffene Kameras · letzte Meldung</summary>
+        {pressure.cameras.map(camera => <div key={camera.id} className="flex flex-wrap justify-between gap-2 py-1"><span>{camera.id}</span><span>{new Date(camera.at).toLocaleString("de-DE")}</span></div>)}
+      </details>}
+    </section>}
     <p>{snapshot?.mode === "separate" ? "Aufnahme-Dienst getrennt vom Webserver" : snapshot?.mode === "combined" ? "Webserver und Analyse laufen gemeinsam" : "Capture-Trennung nicht nachgewiesen"}</p>
     {failed && <p role="status" className="text-amber-300">Messung nicht aktuell; letzte Werte bleiben sichtbar.</p>}
     {snapshot?.persistenceError && <p role="status" className="text-amber-300">Verlauf derzeit nur im Server-Arbeitsspeicher: Lokale Speicherung fehlgeschlagen. Dateirechte und freien Speicher im App-Datenverzeichnis prüfen.</p>}

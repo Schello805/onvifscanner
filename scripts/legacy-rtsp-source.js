@@ -61,6 +61,8 @@ async function internalRtspEnvironment() {
   return {
     ...process.env,
     MTX_RTSP: 'yes',
+    MTX_MOQ: 'no',
+    MTX_WRITEQUEUESIZE: process.env.MTX_WRITEQUEUESIZE || '4096',
     MTX_RTSPADDRESS: `127.0.0.1:${port}`,
     MTX_PROTOCOLS: 'tcp',
     MTX_ENCRYPTION: 'no',

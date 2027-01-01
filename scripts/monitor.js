@@ -399,7 +399,7 @@ async function runMotionDetection() {
     const rotated = cameras.slice(analysisCursor).concat(cameras.slice(0, analysisCursor));
     analysisCursor = cameras.length ? (analysisCursor + 1) % cameras.length : 0;
     const due = rotated.filter(camera => now - (lastAnalysisAt.get(camera.id) || 0) >= motionDetectionIntervalMs * load.analysisFactor);
-    await mapWithConcurrency(due, load.optionalWork ? motionDetectionConcurrency : 1, async camera => {
+    await mapWithConcurrency(due, load.optionalWork && !require('./recording-pressure').underPressure() ? motionDetectionConcurrency : 1, async camera => {
       if (now - (lastAnalysisAt.get(camera.id) || now) > 30000) motionFrames.delete(camera.id);
       lastAnalysisAt.set(camera.id, now);
       await detectCameraMotion(camera);
@@ -1036,7 +1036,7 @@ async function syncMediaMtxPaths(cameras) {
             })());
           }
           recordingActive = await storageChecks.get(targetDir);
-          recordPath = path.join(targetDir, cam.id, '%Y-%m-%d_%H-%M-%S-%f');
+          recordPath = path.join(targetDir, '%path', '%Y-%m-%d_%H-%M-%S-%f');
           segmentDuration = `${Math.max(1, cam.recordSegmentMinutes || 15)}m`;
           if (recordMode === 'motion') {
             recordPath = motionBufferRecordPattern(cam.id);

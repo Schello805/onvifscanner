@@ -15,6 +15,7 @@ pnpm-debug.log*
 scanner_debug.log
 data/
 mediamtx
+mediamtx-v*
 mediamtx.yml
 mediamtx.tar.gz
 

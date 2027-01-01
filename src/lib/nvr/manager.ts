@@ -115,7 +115,7 @@ export async function syncCameraWithMediaMtx(cameraId: string): Promise<{ ok: bo
       targetPath = defaultTarget ? defaultTarget.path : path.join(process.cwd(), "data", "recordings");
     }
 
-    const cameraRecordDir = path.join(targetPath, camera.id);
+    const cameraRecordDir = path.join(targetPath, "%path");
     const recordingRequested = effectiveRecordingMode(camera) !== "off";
     let recordingActive = recordingRequested;
     let storageWarning: string | undefined;
