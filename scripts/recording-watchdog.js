@@ -50,6 +50,7 @@ function verifyVideo(filename) {
 function assessRecording(camera, observation, previous, now = Date.now()) {
   const mode = effectiveRecordingMode(camera, new Date(now));
   const expected = mode === 'continuous';
+  let lastGapEnd = expected && previous?.expected ? previous.lastGapEnd || 0 : 0;
   const expectedSince = expected && previous?.expected ? previous.expectedSince : now;
   const files = observation.files || [];
   const active = files[0];
@@ -75,14 +76,21 @@ function assessRecording(camera, observation, previous, now = Date.now()) {
         const earlier = files[index];
         const nextStart = segmentStartedAt(files[index - 1].name);
         const earlierStart = segmentStartedAt(earlier.name);
-        if (earlier.duration && earlierStart >= expectedSince && nextStart > earlierStart + earlier.duration * 1000 + 5000) { recording = 'gap'; detail = 'Zwischen aufeinanderfolgenden Clips fehlen mehr als fünf Sekunden.'; break; }
+        if (!earlier.duration || earlierStart == null || earlierStart < expectedSince || nextStart <= lastGapEnd) continue;
+        const gapStart = earlierStart + earlier.duration * 1000;
+        if (nextStart - gapStart > 5000) {
+          lastGapEnd = nextStart;
+          recording = 'gap';
+          detail = `Aufnahmelücke laut Clipzeiten: ${((nextStart - gapStart) / 1000).toFixed(1)} Sekunden ab ${new Date(gapStart).toLocaleString('de-DE')} bis ${new Date(nextStart).toLocaleTimeString('de-DE')} (Serverzeit).`;
+          break;
+        }
       }
     }
   }
   return {
     public: { id: camera.id, cameraName: camera.name, checkedAt: new Date(now).toISOString(), live, recording, storage: observation.storageOnline == null ? 'unknown' : observation.storageOnline ? 'online' : 'offline', lastFinishedClip: closed ? new Date(closed.mtimeMs).toISOString() : null, lastVerifiedClip: observation.readable === true && closed ? new Date(closed.mtimeMs).toISOString() : previous?.lastVerifiedClip || null, detail },
     internal: {
-      expected, expectedSince, lastGrowthAt, everGrew, bytes,
+      expected, expectedSince, lastGrowthAt, everGrew, bytes, lastGapEnd,
       observed: observation.storageOnline || previous?.observed,
       awaitingGrowth: !observation.storageOnline || (previous?.awaitingGrowth && !grew),
       path: observation.storageOnline ? active?.fullPath : previous?.path,
@@ -98,6 +106,7 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
   const previous = new Map();
   const issues = new Map();
   const uncertainSince = new Map();
+  const busySince = new Map();
   const verified = new Map();
   let running = false;
   let verificationCursor = 0;
@@ -132,6 +141,7 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
       }
       const observations = new Map();
       for (const root of uncertainSince.keys()) if (!roots.has(root)) uncertainSince.delete(root);
+      for (const root of busySince.keys()) if (!roots.has(root)) busySince.delete(root);
       for (const [root, group] of roots) {
         let stage = 'Schreibtest';
         try {
@@ -139,9 +149,18 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
           stage = 'Clipprüfung';
           const inventory = await io('recordingHealth', { path: root, cameraIds: group.map(camera => camera.id) });
           uncertainSince.delete(root);
+          busySince.delete(root);
           for (const item of inventory.cameras) observations.set(item.id, { storageOnline: true, files: item.files });
         } catch (error) {
           const code = error.code || 'UNKNOWN';
+          if (code === 'STORAGE_BUSY') {
+            if (!busySince.has(root)) busySince.set(root, now);
+            const seconds = Math.floor((now - busySince.get(root)) / 1000);
+            const storageDetail = `Prüfprozesse ausgelastet (${seconds} s). Aufnahme nicht überprüfbar; kein bestätigter Speicherausfall.`;
+            for (const camera of group) observations.set(camera.id, { storageOnline: null, storageDetail, busyAlert: seconds >= 180, files: [] });
+            continue;
+          }
+          busySince.delete(root);
           const urgent = ['ENOSPC', 'EDQUOT', 'EROFS', 'EACCES', 'EPERM', 'STORAGE_UNMOUNTED', 'ENOENT', 'EIO'].includes(code);
           if (!uncertainSince.has(root)) {
             uncertainSince.set(root, now);
@@ -171,14 +190,16 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
           if (result.checked) { if (verified.size >= 256) verified.delete(verified.keys().next().value); verified.set(fingerprint, result.readable); }
         }
         observation.readable = verified.get(fingerprint);
-        const result = assessRecording(camera, observation, previous.get(camera.id), now);
+        const prior = previous.get(camera.id);
+        const result = assessRecording(camera, observation, prior, now);
         previous.set(camera.id, result.internal);
         results.push(result.public);
-        const problem = ['stalled', 'gap', 'unreadable', 'storage_offline'].includes(result.public.recording);
+        const issue = observation.busyAlert && result.internal.expected ? 'check_busy' : result.public.recording;
+        const problem = ['stalled', 'gap', 'unreadable', 'storage_offline', 'check_busy'].includes(issue);
         const old = issues.get(camera.id);
-        if (problem && old !== result.public.recording) {
-          issues.set(camera.id, result.public.recording);
-          incident({ cameraId: camera.id, cameraName: camera.name, code: result.public.recording, message: result.public.detail, recovered: false });
+        if (problem && (old !== issue || (issue === 'gap' && result.internal.lastGapEnd > (prior?.lastGapEnd || 0)))) {
+          issues.set(camera.id, issue);
+          incident({ cameraId: camera.id, cameraName: camera.name, code: issue, message: result.public.detail, recovered: false });
           notifications.push({ camera, message: result.public.detail, recovered: false });
         } else if (!problem && old && result.public.recording === 'writing') {
           issues.delete(camera.id);

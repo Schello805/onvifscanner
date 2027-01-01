@@ -48,6 +48,9 @@ async function main() {
   assert.equal(assessRecording(camera, { ...observation, files: [] }, missing.internal, now + 91000).public.recording, 'stalled');
   const gap = assessRecording(camera, { ...observation, files: [{ ...file, name: '2026-10-21_12-02-00.mp4', size: 300, mtimeMs: now + 120000 }, { ...file, duration: 60 }] }, first.internal, now + 120000);
   assert.equal(gap.public.recording, 'gap');
+  assert.match(gap.public.detail, /60\.0 Sekunden/);
+  const resumed = assessRecording(camera, { ...observation, files: [{ ...file, name: '2026-10-21_12-02-00.mp4', size: 400, mtimeMs: now + 135000 }, { ...file, duration: 60 }] }, gap.internal, now + 135000);
+  assert.equal(resumed.public.recording, 'writing');
   const filling = assessRecording(camera, { ...observation, files: [{ ...file, size: 400, mtimeMs: now + 300000 }] }, first.internal, now + 300000);
   assert.equal(filling.public.recording, 'writing');
 
@@ -107,6 +110,20 @@ async function main() {
   await tick(135);
   assert.equal(transitions.length,2);
   assert.match(transitions[1],/wieder/);
+  const busyMessages = [];
+  let busyStatus;
+  const busyWatchdog = createRecordingWatchdog({
+    io: async () => { throw Object.assign(new Error('busy'), { code: 'STORAGE_BUSY' }); },
+    fetchPaths: async () => new Response('{"items":[]}'), restore: async () => ({ incidents: [] }),
+    publish: rows => { busyStatus = rows[0]; }, incident: () => {},
+    notify: async (_db, _camera, message) => { busyMessages.push(message); },
+  });
+  for (const seconds of [0, 45, 90]) await busyWatchdog.check([camera], '/test', {}, now + seconds * 1000);
+  assert.equal(busyStatus.storage, 'unknown');
+  assert.equal(busyMessages.length, 0);
+  for (const seconds of [180, 195]) await busyWatchdog.check([camera], '/test', {}, now + seconds * 1000);
+  assert.equal(busyMessages.length, 1);
+  assert.match(busyMessages[0], /Prüfprozesse ausgelastet/);
 
   let enabled = false;
   let published = 0;
