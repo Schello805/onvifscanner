@@ -16,7 +16,7 @@ export type ResolvedStation = {
   segmentDurationSec: number;
 };
 
-export const STORY_SEGMENT_SEC = 14;
+export const STORY_SEGMENT_SEC = 60; // Max safety cap per station; normally stops after 2s without motion
 export const SNAPSHOT_FALLBACK_SEC = 4.5;
 
 const RECORDINGS_CACHE_TTL_MS = 45_000;
@@ -118,21 +118,13 @@ export async function resolveEpisodeStations(
     const matched = Number.isFinite(eventMs) ? findMatchingClip(clips, eventMs) : null;
 
     if (matched) {
-      const nextEv = stations[idx + 1];
-      let segDur = STORY_SEGMENT_SEC;
-      if (nextEv && nextEv.cameraId !== ev.cameraId) {
-        const gapSec = (Date.parse(nextEv.timestamp) - eventMs) / 1000;
-        if (gapSec >= 6 && gapSec <= STORY_SEGMENT_SEC) {
-          segDur = Math.max(8, Math.round(gapSec + 2));
-        }
-      }
       const remainingInClip = Math.max(4, matched.durationSec - matched.seekOffsetSec);
       resolved[ev.id] = {
         status: "video",
         clipId: matched.clip.id,
         seekOffsetSec: matched.seekOffsetSec,
         clipDurationSec: matched.durationSec,
-        segmentDurationSec: Math.min(segDur, remainingInClip),
+        segmentDurationSec: Math.min(STORY_SEGMENT_SEC, remainingInClip),
       };
     } else {
       resolved[ev.id] = {

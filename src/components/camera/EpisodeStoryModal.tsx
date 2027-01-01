@@ -95,6 +95,8 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [stationProgress, setStationProgress] = useState(0); // 0..1 for current station
   const [videoReady, setVideoReady] = useState(false);
+  const [motionState, setMotionState] = useState<"preroll" | "moving" | "still">("preroll");
+  const [stillSeconds, setStillSeconds] = useState(0);
   const [resolvedMap, setResolvedMap] = useState<Record<string, ResolvedStation>>({});
   const [preloadedIds, setPreloadedIds] = useState<Record<string, boolean>>({});
   const [diskReadMetric, setDiskReadMetric] = useState<DiskReadMetric | null>(null);
@@ -110,6 +112,12 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
   playingRef.current = playing;
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
+  const autoAdvanceRef = useRef(autoAdvance);
+  autoAdvanceRef.current = autoAdvance;
+  const lastMotionTimeRef = useRef<number | null>(null);
+  const prevFrameLumaRef = useRef<Uint8Array | null>(null);
+  const motionCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stationAdvancedRef = useRef(false);
 
   const currentEvent = stations[activeIndex] ?? stations[0];
   const currentResolved: ResolvedStation = currentEvent
@@ -222,6 +230,11 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
   useEffect(() => {
     setStationProgress(0);
     setVideoReady(false);
+    setMotionState("preroll");
+    setStillSeconds(0);
+    lastMotionTimeRef.current = null;
+    prevFrameLumaRef.current = null;
+    stationAdvancedRef.current = false;
 
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -442,14 +455,113 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
     return () => window.clearInterval(timer);
   }, [activeIndex, autoAdvance, currentResolved.status, goNext, playing, stations.length]);
 
+  // Real-time motion detection on the playing video (96x54 luminance diff, ignoring top/bottom OSD timestamps).
+  // Keeps playing while motion is detected and advances once 2.0s pass without motion (after 3.5s pre-roll).
+  useEffect(() => {
+    if (currentResolved.status !== "video" || !videoReady || !playing) return;
+
+    const SAMPLE_W = 96;
+    const SAMPLE_H = 54;
+    const ROW_START = Math.floor(SAMPLE_H * 0.14); // Skip top 14% (camera OSD clock/label)
+    const ROW_END = Math.floor(SAMPLE_H * 0.92);   // Skip bottom 8% (watermarks/logos)
+    const PIXEL_DIFF_THRESHOLD = 22;               // Ignore compression/IR noise
+    const MOTION_RATIO_THRESHOLD = 0.006;          // >= 0.6% changed pixels = motion
+    const MIN_PREROLL_SEC = 3.5;                   // Always play the 3s pre-roll + event start
+    const STILL_STOP_SEC = 2.0;                    // Advance after 2.0s without motion
+
+    if (!motionCanvasRef.current) {
+      const c = document.createElement("canvas");
+      c.width = SAMPLE_W;
+      c.height = SAMPLE_H;
+      motionCanvasRef.current = c;
+    }
+    const ctx = motionCanvasRef.current.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+
+    const timer = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.paused || video.ended || video.readyState < 2) return;
+      if (stationAdvancedRef.current) return;
+
+      const curTime = video.currentTime;
+      const elapsed = Math.max(0, curTime - currentResolved.seekOffsetSec);
+      if (lastMotionTimeRef.current === null) {
+        lastMotionTimeRef.current = curTime;
+      }
+
+      try {
+        ctx.drawImage(video, 0, 0, SAMPLE_W, SAMPLE_H);
+        const rgba = ctx.getImageData(0, ROW_START, SAMPLE_W, ROW_END - ROW_START).data;
+        const pixelCount = SAMPLE_W * (ROW_END - ROW_START);
+        const luma = new Uint8Array(pixelCount);
+        let changed = 0;
+        const prev = prevFrameLumaRef.current;
+
+        for (let i = 0; i < pixelCount; i++) {
+          const base = i * 4;
+          const y = (rgba[base] * 77 + rgba[base + 1] * 150 + rgba[base + 2] * 29) >> 8;
+          luma[i] = y;
+          if (prev && Math.abs(y - prev[i]) > PIXEL_DIFF_THRESHOLD) {
+            changed += 1;
+          }
+        }
+
+        prevFrameLumaRef.current = luma;
+
+        if (!prev) return;
+
+        const hasMotion = changed / pixelCount >= MOTION_RATIO_THRESHOLD;
+        if (elapsed < MIN_PREROLL_SEC) {
+          if (hasMotion) lastMotionTimeRef.current = curTime;
+          setMotionState("preroll");
+          setStillSeconds(0);
+          return;
+        }
+
+        if (hasMotion) {
+          lastMotionTimeRef.current = curTime;
+          setMotionState("moving");
+          setStillSeconds(0);
+        } else {
+          const stillFor = Math.max(0, curTime - lastMotionTimeRef.current);
+          setMotionState("still");
+          setStillSeconds(stillFor);
+
+          if (stillFor >= STILL_STOP_SEC && autoAdvanceRef.current && playingRef.current) {
+            stationAdvancedRef.current = true;
+            setStationProgress(1);
+            if (activeIndex + 1 < stations.length) {
+              goNext();
+            } else {
+              video.pause();
+              setPlaying(false);
+            }
+          }
+        }
+      } catch {
+        // Ignore transient drawImage errors if frame is not yet decoded
+      }
+    }, 250);
+
+    return () => window.clearInterval(timer);
+  }, [activeIndex, currentResolved.seekOffsetSec, currentResolved.status, goNext, playing, stations.length, videoReady]);
+
   const handleVideoTimeUpdate = () => {
     const video = videoRef.current;
     if (!video || currentResolved.status !== "video") return;
     const elapsed = Math.max(0, video.currentTime - currentResolved.seekOffsetSec);
-    const segDur = Math.max(4, currentResolved.segmentDurationSec);
-    const frac = Math.min(1, elapsed / segDur);
-    setStationProgress(frac);
-    if (frac >= 1 && autoAdvance && playing) {
+    const maxCap = Math.max(6, currentResolved.segmentDurationSec);
+    const stillFor =
+      lastMotionTimeRef.current !== null && elapsed >= 3.5
+        ? Math.max(0, video.currentTime - lastMotionTimeRef.current)
+        : 0;
+    // Smooth progress bar: grows steadily during motion, completes during the 2s stillness countdown
+    const motionFrac = Math.min(0.85, elapsed / Math.max(12, elapsed + 3));
+    const stillFrac = stillFor > 0 ? Math.min(1, 0.75 + (stillFor / 2.0) * 0.25) : motionFrac;
+    setStationProgress(Math.max(motionFrac, stillFrac));
+
+    if (elapsed >= maxCap && !stationAdvancedRef.current && autoAdvance && playing) {
+      stationAdvancedRef.current = true;
       if (activeIndex + 1 < stations.length) {
         goNext();
       } else {
@@ -705,18 +817,48 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setAutoAdvance((a) => !a)}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                autoAdvance
-                  ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
-                  : "border-white/15 bg-black/60 text-slate-400 hover:text-white"
-              }`}
-              title="Automatisch zur nächsten Kamera der Episode wechseln"
-            >
-              Auto-Weiter: {autoAdvance ? "An" : "Aus"}
-            </button>
+            <div className="flex items-center gap-2">
+              {currentResolved.status === "video" && videoReady && playing && (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[10px] font-semibold backdrop-blur-sm ${
+                    motionState === "moving"
+                      ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                      : motionState === "still"
+                      ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                      : "border-white/15 bg-black/55 text-slate-300"
+                  }`}
+                  title="Wechselt automatisch zur nächsten Station, sobald 2 Sekunden lang keine Bewegung mehr erkannt wird"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      motionState === "moving"
+                        ? "bg-emerald-400 animate-pulse"
+                        : motionState === "still"
+                        ? "bg-amber-400"
+                        : "bg-slate-400"
+                    }`}
+                  />
+                  {motionState === "moving"
+                    ? "Bewegung"
+                    : motionState === "still"
+                    ? `Ruhig ${Math.min(2, stillSeconds).toFixed(1).replace(".", ",")}s / 2s`
+                    : "Vorlauf"}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setAutoAdvance((a) => !a)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  autoAdvance
+                    ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
+                    : "border-white/15 bg-black/60 text-slate-400 hover:text-white"
+                }`}
+                title="Automatisch zur nächsten Kamera der Episode wechseln, sobald 2s keine Bewegung mehr erkannt wird"
+              >
+                Auto-Weiter: {autoAdvance ? "An" : "Aus"}
+              </button>
+            </div>
           </div>
         </div>
 
