@@ -291,6 +291,9 @@ function execute(operation, args) {
   if (operation === 'retention') {
     const goalGb = reserveGoal(args, disk);
     if (args.reserveOnly && disk.freeBytes >= goalGb * 1024 ** 3) return {deletedFiles:0, deletedPaths:[], freedBytes:0, skipped:true};
+    if (args.reserveOnly && args.assigned === false && recordingPresence(target) === false) {
+      return {deletedFiles:0, deletedPaths:[], freedBytes:0, skipped:true};
+    }
     const files = retentionPlan(inventory(target, { recursive: true }), {...args, goalGb}, disk.freeBytes);
     const deletedPaths = [];
     let freedBytes = 0;

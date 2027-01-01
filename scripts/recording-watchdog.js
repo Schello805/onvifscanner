@@ -153,10 +153,11 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
           for (const item of inventory.cameras) observations.set(item.id, { storageOnline: true, files: item.files });
         } catch (error) {
           const code = error.code || 'UNKNOWN';
-          if (code === 'STORAGE_BUSY') {
+          if (code === 'STORAGE_BUSY' || code === 'STORAGE_WORKER_EXIT') {
             if (!busySince.has(root)) busySince.set(root, now);
             const seconds = Math.floor((now - busySince.get(root)) / 1000);
-            const storageDetail = `Prüfprozesse ausgelastet (${seconds} s). Aufnahme nicht überprüfbar; kein bestätigter Speicherausfall.`;
+            const reason = code === 'STORAGE_BUSY' ? 'Prüfprozesse ausgelastet' : error.message;
+            const storageDetail = `${reason} (${seconds} s). Aufnahme nicht überprüfbar; kein bestätigter Speicherausfall.`;
             for (const camera of group) observations.set(camera.id, { storageOnline: null, storageDetail, busyAlert: seconds >= 180, files: [] });
             continue;
           }

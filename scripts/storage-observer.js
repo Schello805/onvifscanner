@@ -53,7 +53,7 @@ function createStorageObserver({ io = runStorageIO, notify = sendStorageNotifica
           const percent = disk.totalBytes > 0 ? (1 - disk.freeBytes / disk.totalBytes) * 100 : null;
           if ((storageReserveApplies(target, disk.hasRecordings) && disk.freeBytes < target.minFreeSpaceGb * 1024 ** 3) || percent >= 85) state = 'low';
           if (disk.freeBytes < 5 * 1024 ** 3 && disk.totalBytes >= 5 * 1024 ** 3 && storageReserveApplies(target, disk.hasRecordings)) state = 'critical';
-        } catch (error) { state = error.code === 'STORAGE_BUSY' ? 'unknown' : error.code === 'ENOSPC' ? 'critical' : ['EACCES', 'EROFS'].includes(error.code) ? 'unwritable' : 'offline'; }
+        } catch (error) { state = ['STORAGE_BUSY', 'STORAGE_WORKER_EXIT'].includes(error.code) ? 'unknown' : error.code === 'ENOSPC' ? 'critical' : ['EACCES', 'EROFS'].includes(error.code) ? 'unwritable' : 'offline'; }
         if (stopped) break;
         const streak = old.observed === state && Number.isInteger(old.streak) ? Math.min(2, Math.max(0, old.streak)) + 1 : 1;
         const stable = state === 'critical' ? state : state !== 'unknown' && streak >= 2 ? state : ['healthy', 'critical', 'low', 'offline', 'unwritable'].includes(old.state) ? old.state : 'unknown';

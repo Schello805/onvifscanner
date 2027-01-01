@@ -74,7 +74,16 @@ async function main() {
     assert.equal(blocked[2].reason.code, 'STORAGE_BUSY');
     assert.match(blocked[2].reason.message, /Prüfprozess/);
     assert.ok(blocked.every(result => result.status === 'rejected' && ['STORAGE_TIMEOUT', 'STORAGE_BUSY'].includes(result.reason.code)));
-    for (const child of fakeChildren) child.emit('exit', null);
+    for (const child of fakeChildren) child.emit('close', null);
+    const late = bounded.run('probe', { path: '/late' });
+    const worker = fakeChildren.at(-1);
+    worker.emit('exit', 0);
+    worker.emit('message', { ok: true, result: { freeBytes: 123 } });
+    worker.emit('close', 0);
+    assert.equal((await late).freeBytes, 123);
+    const killed = bounded.run('probe', { path: '/killed' });
+    fakeChildren.at(-1).emit('close', null, 'SIGKILL');
+    await assert.rejects(killed, error => error.code === 'STORAGE_WORKER_EXIT' && error.message.includes('SIGKILL'));
     bounded.stop();
     const configs = [];
     const camera = { id: 'camera', name: 'Test', streamUris: '["rtsp://192.168.1.20/stream1"]', recordMode: 'continuous', storageTarget: { enabled: true, path: stalled } };

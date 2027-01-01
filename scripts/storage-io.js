@@ -85,9 +85,14 @@ function createStorageIO({ workerPath: taskWorkerPath = workerPath, timeoutMs = 
         child = forkProcess(taskWorkerPath, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: ['--max-old-space-size=128'], ...forkOptions });
         active.add(child);
         child.once('error', error => finish(error));
-        child.once('exit', () => {
+        child.once('close', (code, signal) => {
           active.delete(child);
-          finish(reply ? (reply.ok ? null : Object.assign(new Error(reply.error), { code: reply.code })) : new Error('Speicherprüfung wurde beendet.'), reply?.result);
+          if (reply) {
+            finish(reply.ok ? null : Object.assign(new Error(reply.error), { code: reply.code }), reply.result);
+          } else {
+            const reason = signal || `Exit-Code ${code ?? 'unbekannt'}`;
+            finish(Object.assign(new Error(`Prüfprozess ohne Ergebnis beendet (${operation}, ${reason}).`), { code: 'STORAGE_WORKER_EXIT' }));
+          }
           drain();
         });
         child.once('message', message => { reply = message; });
