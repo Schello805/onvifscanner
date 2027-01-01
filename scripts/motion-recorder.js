@@ -32,6 +32,7 @@ class MotionRecorder {
     this.lastPulse = new Map();
     this.startedAt = Date.now();
     this.merging = null;
+    this.storageCooldownUntil = new Map();
   }
 
   start() {
@@ -211,6 +212,14 @@ class MotionRecorder {
       }
     }
 
+    const storageRoot = camera.storageTarget?.enabled
+      ? camera.storageTarget.path
+      : (defaultStoragePath || path.join(process.cwd(), 'data', 'recordings'));
+    const cooldownUntil = this.storageCooldownUntil.get(storageRoot) || 0;
+    if (cooldownUntil > now) {
+      return;
+    }
+
     for (const recording of recordings) {
       if (this.merging) break;
       if (pendingRecordings.has(recording.id)) continue;
@@ -250,7 +259,10 @@ class MotionRecorder {
       if (storageRoot === path.join(process.cwd(), 'data', 'recordings')) await runStorageIO('mkdir', { path: storageRoot });
       await runStorageIO('probe', { path: storageRoot });
       await runStorageIO('mkdir', { path: finalDir });
+      this.storageCooldownUntil.delete(storageRoot);
     } catch (error) {
+      // Back off 30s for this missing/offline storage root to avoid tight SQLite + fork loops every 4s
+      this.storageCooldownUntil.set(storageRoot, Date.now() + 30_000);
       await this.prisma.motionRecording.update({ where: { id: recording.id }, data: { status: 'buffering', error: `Aufnahmespeicher nicht verfügbar: ${error.message}`.slice(0, 500) } });
       return;
     }

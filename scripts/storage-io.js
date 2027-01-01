@@ -37,9 +37,19 @@ function createStorageIO({ workerPath: taskWorkerPath = workerPath, timeoutMs = 
         clearTimeout(timer);
         waiting.delete(launch);
         if (error) {
-          if (filename && error.code !== 'ENOENT' && error.code !== 'STORAGE_BUSY') {
+          const isRootStorageOp = ['probe', 'probeRead', 'recordingHealth', 'inventory', 'retention'].includes(operation);
+          if (filename && error.code !== 'STORAGE_BUSY' && (error.code !== 'ENOENT' || isRootStorageOp)) {
             if (failures.size >= 256) failures.delete(failures.keys().next().value);
-            failures.set(filename, { until: Date.now() + cooldownMs, error, operation, global: (operation === 'probe' && !['EACCES', 'EROFS', 'ENOSPC'].includes(error.code)) || operation === 'stat' || error.code === 'STORAGE_UNMOUNTED' });
+            failures.set(filename, {
+              until: Date.now() + cooldownMs,
+              error,
+              operation,
+              global:
+                (operation === 'probe' && !['EACCES', 'EROFS', 'ENOSPC'].includes(error.code)) ||
+                operation === 'probeRead' ||
+                operation === 'stat' ||
+                error.code === 'STORAGE_UNMOUNTED',
+            });
           }
           reject(error);
         } else {
