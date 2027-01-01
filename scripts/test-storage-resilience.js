@@ -70,6 +70,9 @@ async function main() {
     } });
     const blocked = await Promise.allSettled(Array.from({ length: 6 }, (_, index) => bounded.run('stat', { path: `/stalled/${index}` })));
     assert.equal(fakeChildren.length, 2);
+    assert.equal(blocked[0].reason.code, 'STORAGE_TIMEOUT');
+    assert.equal(blocked[2].reason.code, 'STORAGE_BUSY');
+    assert.match(blocked[2].reason.message, /Prüfprozess/);
     assert.ok(blocked.every(result => result.status === 'rejected' && ['STORAGE_TIMEOUT', 'STORAGE_BUSY'].includes(result.reason.code)));
     for (const child of fakeChildren) child.emit('exit', null);
     bounded.stop();

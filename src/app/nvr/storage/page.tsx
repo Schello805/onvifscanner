@@ -58,6 +58,7 @@ type StorageTargetItem = {
     exists: boolean;
     writable: boolean;
     isOnline: boolean;
+    probeError?: string;
     totalBytes: number;
     freeBytes: number;
     usedBytes: number;
@@ -778,6 +779,7 @@ export default function StorageManagementPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {targets.map((target) => {
             const stats = target.stats;
+            const uncertain = stats.probeError === "STORAGE_BUSY" || stats.probeError === "STORAGE_TIMEOUT";
             const cleanupError = retentionStatus?.results?.find(item => item.targetId === target.id)?.error;
             const full = stats.writeError === "ENOSPC" || (stats.isOnline && stats.totalBytes > 0 && stats.freeBytes === 0);
             const repairable = !full && stats.writeError === "EACCES";
@@ -808,7 +810,9 @@ export default function StorageManagementPage() {
                     </div>
 
                     <div className="shrink-0 flex items-center gap-1.5">
-                      {full ? <span className="rounded-full bg-rose-500/15 px-2 py-1 text-xs text-rose-300">Speicher voll</span> : stats.isOnline ? (
+                      {uncertain ? <span className="rounded-full bg-amber-500/15 px-2 py-1 text-xs text-amber-300">
+                        {stats.probeError === "STORAGE_BUSY" ? "Prüfung ausgelastet" : "Prüfung: Zeitlimit"}
+                      </span> : full ? <span className="rounded-full bg-rose-500/15 px-2 py-1 text-xs text-rose-300">Speicher voll</span> : stats.isOnline ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-400 border border-emerald-500/20">
                           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
                           Online

@@ -12,7 +12,7 @@ function createStorageIO({ workerPath: taskWorkerPath = workerPath, timeoutMs = 
   const waiting = new Set();
   const drain = () => {
     while (active.size < maxWorkers && waiting.size) {
-      const launch = waiting.values().next().value;
+      const launch = [...waiting].find(task => task.probe) || waiting.values().next().value;
       waiting.delete(launch);
       launch();
     }
@@ -71,12 +71,17 @@ function createStorageIO({ workerPath: taskWorkerPath = workerPath, timeoutMs = 
           resolve(value);
         }
       };
-      const timer = setTimeout(() => {
-        finish(Object.assign(new Error('Aufnahmespeicher antwortet nicht (Zeitlimit). Livebilder bleiben verfügbar.'), { code: child ? 'STORAGE_TIMEOUT' : 'STORAGE_BUSY' }));
-        child?.kill('SIGKILL');
-      }, ['retention', 'retentionPreview', 'retentionDelete'].includes(operation) ? Math.max(timeoutMs, 30000) : timeoutMs);
+      const deadline = ['retention', 'retentionPreview', 'retentionDelete'].includes(operation) ? Math.max(timeoutMs, 30000) : timeoutMs;
+      let timer = setTimeout(() => {
+        finish(Object.assign(new Error('Speicherprüfung beschäftigt. Kein freier Prüfprozess; Speicherstatus unbekannt.'), { code: 'STORAGE_BUSY' }));
+      }, deadline);
       launch = () => { try {
         if (settled) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          finish(Object.assign(new Error('Aufnahmespeicher antwortet nicht (Zeitlimit). Livebilder bleiben verfügbar.'), { code: 'STORAGE_TIMEOUT' }));
+          child?.kill('SIGKILL');
+        }, deadline);
         child = forkProcess(taskWorkerPath, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: ['--max-old-space-size=128'], ...forkOptions });
         active.add(child);
         child.once('error', error => finish(error));
@@ -88,6 +93,7 @@ function createStorageIO({ workerPath: taskWorkerPath = workerPath, timeoutMs = 
         child.once('message', message => { reply = message; });
         child.send({ operation, args: { ...args, expectedMount } }, error => { if (error) finish(error); });
       } catch (error) { finish(error); } };
+      launch.probe = operation === 'probe' || operation === 'probeRead';
       waiting.add(launch);
       drain();
     });

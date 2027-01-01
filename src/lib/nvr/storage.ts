@@ -26,6 +26,7 @@ export type StorageStats = {
   volumeId?: string;
   archiveKnown?: boolean;
   writeError?: string;
+  probeError?: string;
   cameraUsage?: Array<{ cameraId: string; bytes: number; files: number; last24hBytes: number }>;
 };
 
@@ -106,7 +107,8 @@ export async function getStorageStats(targetPath: string, summary = false): Prom
         return { ...result, ...archive, ...readable, exists: true, isOnline: true, writable: false, writeError, usedBytes, usagePercent: readable.totalBytes ? Math.round(100 * usedBytes / readable.totalBytes) : 0, error: message };
       } catch {}
     }
-    return { ...result, error: error instanceof Error ? error.message : String(error) };
+    const probeError = error && typeof error === "object" && "code" in error ? String(error.code) : undefined;
+    return { ...result, probeError, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
