@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useWallLiveStreams } from "@/components/camera/useWallLiveStreams";
-import { operationIsFresh } from "@/components/camera/OperationsPanel";
+import { operationIsFresh, recordingLabels } from "@/components/camera/OperationsPanel";
 import { useOperationsSnapshot } from "@/components/camera/useOperationsSnapshot";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -89,7 +89,7 @@ export default function CameraWallPage() {
   const [activityCameraId, setActivityCameraId] = useState("");
   const [selectedSnapshot, setSelectedSnapshot] = useState<{ url: string; title: string } | null>(null);
   const [mounted, setMounted] = useState(false);
-  const { snapshot: operations } = useOperationsSnapshot();
+  const { snapshot: operations, unavailable: operationsUnavailable } = useOperationsSnapshot();
   const [groupModal, setGroupModal] = useState<{
     type: "rename" | "delete";
     groupName: string;
@@ -1798,7 +1798,18 @@ export default function CameraWallPage() {
                           REC
                         </span>
                       )}
-                      {!isRecordingNow && effectiveRecordMode !== "off" && <span className="text-[9px] text-amber-200" title={operation?.detail || "Noch kein Schreibnachweis"}>{operationIsFresh(operation) && operation?.recording === "idle" ? "Bereit" : "REC prüfen"}</span>}
+                      {!isRecordingNow && effectiveRecordMode !== "off" && (
+                        <a href="/einstellungen#cameras"
+                          className="pointer-events-auto shrink-0 py-1 text-[10px] text-amber-200 underline underline-offset-2"
+                          onPointerDown={event => event.stopPropagation()}
+                          onPointerUp={event => event.stopPropagation()}
+                          onClick={event => event.stopPropagation()}
+                          title={operationIsFresh(operation) ? operation?.detail : "Kein aktueller Schreibnachweis"}>
+                          {operationsUnavailable ? "Status fehlt" : !operation ? "Kein Status" :
+                            !operationIsFresh(operation) ? "Status veraltet" :
+                            operation.recording === "idle" ? "Bereit" : recordingLabels[operation.recording]}
+                        </a>
+                      )}
                       {isOffline ? <span className="shrink-0 rounded bg-red-500 px-1 text-[9px] uppercase tracking-wider font-bold leading-tight">Offline</span> : null}
                       {isLive && !isOffline ? (
                         <span className="shrink-0 inline-flex items-center gap-1">

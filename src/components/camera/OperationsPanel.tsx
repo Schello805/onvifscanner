@@ -5,14 +5,16 @@ import type { CameraOperation, OperationsSnapshot } from "@/lib/operations";
 import { ResourceBreakdown } from "./ResourceBreakdown";
 import { useOperationsSnapshot } from "./useOperationsSnapshot";
 
-type Snapshot = OperationsSnapshot & { load?: { level: string; analysisFactor: number; cpuPercent: number; ramPercent: number } };
+type Snapshot = OperationsSnapshot & { clockOffsetMs?: number; load?: { level: string; analysisFactor: number; cpuPercent: number; ramPercent: number } };
 export type OperationView = "cameras" | "incidents" | "decisions" | "resources";
 export const recordingLabels: Record<CameraOperation["recording"], string> = {
   writing: "Schreibt", starting: "Wird geprüft", idle: "Wartet auf Bewegung", paused: "Zeitpause", off: "Aus", stalled: "Kein Dateiwachstum", gap: "Aufnahmelücke", unreadable: "Clip nicht lesbar", storage_offline: "Speicher offline", unknown: "Unbekannt",
 };
 const clock = (value: string | null) => value ? new Date(value).toLocaleString("de-DE") : "Noch kein Nachweis";
 export function operationIsFresh(camera?: CameraOperation, now = Date.now()) {
-  return Boolean(camera && now - Date.parse(camera.checkedAt) < 60000 && now >= Date.parse(camera.checkedAt));
+  if (!camera) return false;
+  const age = now + (camera.clockOffsetMs ?? 0) - Date.parse(camera.checkedAt);
+  return age >= 0 && age < 60000;
 }
 
 export function OperationsPanel({
@@ -83,7 +85,7 @@ export function OperationsPanel({
   return <details open={open} onToggle={event => setExpanded(event.currentTarget.open)} className="mb-2 rounded-lg border border-slate-700/60 bg-slate-900/50 text-xs text-slate-300">
     <summary className="cursor-pointer px-3 py-2 font-medium">
       Betriebsstatus · {writing} schreiben {problems > 0 ? `· ${problems} prüfen` : ""}
-      {unavailable || !snapshot?.checkedAt || Date.now() - Date.parse(snapshot.checkedAt) > 60000 ? " · Status nicht aktuell" : ""}
+      {unavailable || !snapshot?.checkedAt || Date.now() + (snapshot.clockOffsetMs ?? 0) - Date.parse(snapshot.checkedAt) >= 60000 ? " · Status nicht aktuell" : ""}
       {snapshot?.load && snapshot.load.level !== "normal" ? ` · Lastschutz: Analyseintervall ×${snapshot.load.analysisFactor}` : ""}
     </summary>
     {panelBody}

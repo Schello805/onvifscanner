@@ -2,6 +2,7 @@ const operations = require("../../scripts/operational-state");
 const load = require("../../scripts/load-governor");
 
 export type CameraOperation = {
+  clockOffsetMs?: number;
   id: string;
   cameraName: string;
   checkedAt: string;

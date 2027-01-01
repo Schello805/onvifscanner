@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { OperationsSnapshot } from "@/lib/operations";
 
 export function useOperationsSnapshot(onSnapshot?: (snapshot: OperationsSnapshot) => void) {
-  const [snapshot, setSnapshot] = useState<OperationsSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<(OperationsSnapshot & { clockOffsetMs?: number }) | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
     let disposed = false;
@@ -18,7 +18,12 @@ export function useOperationsSnapshot(onSnapshot?: (snapshot: OperationsSnapshot
       try {
         const response = await fetch("/api/operations", { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error("Status unavailable");
-        const data = await response.json() as OperationsSnapshot;
+        const data = await response.json() as OperationsSnapshot & { serverTime?: number; clockOffsetMs?: number };
+        if (typeof data.serverTime === "number") {
+          const offset = data.serverTime - Date.now();
+          data.clockOffsetMs = offset;
+          for (const camera of Object.values(data.cameras)) camera.clockOffsetMs = offset;
+        }
         if (!disposed) { setSnapshot(data); onSnapshot?.(data); setUnavailable(false); }
       } catch {
         if (!disposed) {
