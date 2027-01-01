@@ -301,14 +301,40 @@ export default function StorageManagementPage() {
   };
 
   const handleCopyFixCommand = async (targetPath: string, cmd: string) => {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(cmd);
+      if (typeof navigator !== "undefined" && navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(cmd);
+        copied = true;
+      }
+    } catch {
+      // Fallback below for HTTP LAN origins where navigator.clipboard is blocked
+    }
+    if (!copied) {
+      try {
+        const el = document.createElement("textarea");
+        el.value = cmd;
+        el.setAttribute("readonly", "");
+        el.style.position = "fixed";
+        el.style.top = "0";
+        el.style.left = "-9999px";
+        document.body.appendChild(el);
+        el.focus();
+        el.select();
+        el.setSelectionRange(0, cmd.length);
+        copied = document.execCommand("copy");
+        document.body.removeChild(el);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setCopiedCommandPath(targetPath);
       toast.success("Terminal-Befehle in die Zwischenablage kopiert!");
       window.setTimeout(() => {
         setCopiedCommandPath((prev) => (prev === targetPath ? null : prev));
       }, 2500);
-    } catch {
+    } else {
       toast.info("Bitte die Befehle manuell markieren und kopieren.");
     }
   };
