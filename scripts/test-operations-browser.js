@@ -67,8 +67,14 @@ async function main() {
     await page.getByText('1 REC', { exact: true }).waitFor();
     await page.locator('summary').click();
     await page.getByText('Kamerastatus', { exact: true }).click();
-    const names = await page.locator('select option').allTextContents();
+    const names = await page.getByLabel('Diagnose nach Kamera filtern').locator('option').allTextContents();
     assert.deepEqual(names, ['Alle Kameras', 'Alpha', 'Zebra']);
+    await page.getByLabel('Absteigend sortieren').click();
+    assert.deepEqual(await page.locator('details strong').allTextContents(), ['Zebra', 'Alpha']);
+    await page.getByLabel('Liste durchsuchen').fill('alp');
+    assert.deepEqual(await page.locator('details strong').allTextContents(), ['Alpha']);
+    await page.getByRole('button', { name: 'Zurücksetzen' }).click();
+    assert.deepEqual(await page.locator('details strong').allTextContents(), ['Alpha', 'Zebra']);
     await page.getByText('Aufnahmeprotokoll', { exact: true }).click();
     await page.getByText('Aufnahmelücke entdeckt', { exact: true }).waitFor();
     await page.getByText('Bewegungsdiagnose', { exact: true }).click();

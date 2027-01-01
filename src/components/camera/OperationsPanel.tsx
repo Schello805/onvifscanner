@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useListTools } from "../settings/useListTools";
 import type { CameraOperation, OperationsSnapshot } from "@/lib/operations";
 import { ResourceBreakdown } from "./ResourceBreakdown";
 import { useOperationsSnapshot } from "./useOperationsSnapshot";
@@ -39,6 +40,22 @@ export function OperationsPanel({
   const writing = cameras.filter(camera => operationIsFresh(camera) && camera.recording === "writing").length;
   const problems = cameras.filter(camera => operationIsFresh(camera) && ["stalled", "gap", "unreadable", "storage_offline"].includes(camera.recording)).length;
 
+  const status = (camera: CameraOperation) => operationIsFresh(camera) ? recordingLabels[camera.recording] : "Status veraltet";
+  const cameraList = useListTools(cameras.filter(camera => !cameraId || camera.id === cameraId), {
+    Kamera: camera => camera.cameraName, Aufnahme: status, Stream: camera => camera.live,
+    Speicher: camera => camera.storage, "Letzter Clip": camera => camera.lastFinishedClip,
+    "Letzte Stichprobe": camera => camera.lastVerifiedClip,
+  }, camera => [camera.cameraName, status(camera), camera.live, camera.storage, camera.detail, clock(camera.lastFinishedClip), clock(camera.lastVerifiedClip)]);
+  const incidents = useListTools((snapshot?.incidents || []).filter(entry => !cameraId || entry.cameraId === cameraId), {
+    Zeitpunkt: entry => entry.timestamp, Kamera: entry => entry.cameraName, Meldung: entry => entry.message,
+    Status: entry => Number(entry.recovered),
+  }, entry => [entry.cameraName, clock(entry.timestamp), entry.message, entry.code, entry.recovered ? "Behoben" : "Warnung"], true);
+  const outcomes: Record<string, string> = { accepted: "Bestätigt", rejected: "Verworfen", waiting: "Wartet auf Bestätigung" };
+  const decisions = useListTools((snapshot?.decisions || []).filter(entry => !cameraId || entry.cameraId === cameraId), {
+    Zeitpunkt: entry => entry.timestamp, Kamera: entry => entry.cameraName, Ergebnis: entry => outcomes[entry.outcome] || "Übersprungen",
+    Fläche: entry => entry.changedArea, Bilddifferenz: entry => entry.meanDifference, Bestätigungen: entry => entry.confirmations,
+  }, entry => [entry.cameraName, clock(entry.timestamp), entry.detail, entry.reason, outcomes[entry.outcome] || "Übersprungen"], true);
+  const list = tab === "cameras" ? cameraList : tab === "incidents" ? incidents : decisions;
   const panelBody = (
     <div className={`space-y-3 ${hideSummary ? "" : "border-t border-slate-800"} p-3`}>
       {unavailable && <p role="status" className="text-amber-300">Betriebsstatus nicht aktuell. Letzte Diagnosewerte bleiben sichtbar.</p>}
@@ -51,16 +68,18 @@ export function OperationsPanel({
         </>}
         {!view && [["cameras", "Kamerastatus"], ["incidents", "Aufnahmeprotokoll"], ["decisions", "Bewegungsdiagnose"], ["resources", "CPU & RAM"]].map(([value, label]) => <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)} className={`min-h-10 rounded border px-3 ${tab === value ? "border-cyan-500 text-cyan-200" : "border-slate-700"}`}>{label}</button>)}
       </div>}
+      {tab !== "resources" && list.controls}
+      {tab !== "resources" && snapshot && !list.rows.length && cameras.length > 0 && <p>Keine passenden Einträge.</p>}
       <div className={scrollable ? "max-h-96 space-y-2 overflow-y-auto overscroll-contain" : "space-y-2"}>
         {tab === "resources" && <ResourceBreakdown active={hideSummary ? Boolean(open) : expanded} />}
-        {tab === "cameras" && cameras.filter(camera => !cameraId || camera.id === cameraId).map(camera => <div key={camera.id} className="rounded border border-slate-700 p-3">
+        {tab === "cameras" && cameraList.rows.map(camera => <div key={camera.id} className="rounded border border-slate-700 p-3">
           <strong>{camera.cameraName}</strong> · {operationIsFresh(camera) ? recordingLabels[camera.recording] : "Status veraltet"}
           <p>Stream: {camera.live === "streaming" ? "Daten empfangen" : camera.live === "ready" ? "Bereit" : camera.live === "offline" ? "Offline" : "Unbekannt"} · Speicher: {camera.storage}</p>
           <p>{camera.detail}</p><p>Letzter fertiger Clip: {clock(camera.lastFinishedClip)}</p><p>Letzte lesbare Stichprobe: {clock(camera.lastVerifiedClip)}</p>
         </div>)}
-        {tab === "incidents" && (snapshot?.incidents || []).filter(entry => !cameraId || entry.cameraId === cameraId).map(entry => <div key={entry.id} className="rounded border border-slate-700 p-3"><strong>{entry.cameraName}</strong> · {clock(entry.timestamp)}<p className={entry.recovered ? "text-emerald-300" : "text-amber-300"}>{entry.message}</p></div>)}
+        {tab === "incidents" && incidents.rows.map(entry => <div key={entry.id} className="rounded border border-slate-700 p-3"><strong>{entry.cameraName}</strong> · {clock(entry.timestamp)} · {entry.recovered ? "Behoben" : "Warnung"}<p className={entry.recovered ? "text-emerald-300" : "text-amber-300"}>{entry.message}</p></div>)}
         {tab === "decisions" && <p>Begrenzte Diagnosehistorie; identische Ablehnungen werden höchstens einmal pro Minute gespeichert. Bilder nur bei bestätigten Ereignissen und freier Kapazität.</p>}
-        {tab === "decisions" && (snapshot?.decisions || []).filter(entry => !cameraId || entry.cameraId === cameraId).map(entry => <div key={entry.id} className="rounded border border-slate-700 p-3">
+        {tab === "decisions" && decisions.rows.map(entry => <div key={entry.id} className="rounded border border-slate-700 p-3">
           <strong>{entry.cameraName}</strong> · {clock(entry.timestamp)} · {entry.outcome === "accepted" ? "Bestätigt" : entry.outcome === "rejected" ? "Verworfen" : entry.outcome === "waiting" ? "Wartet auf Bestätigung" : "Übersprungen"}
           <p>{entry.detail}</p>
           {typeof entry.changedArea === "number" && <p>Veränderte Fläche: {(entry.changedArea * 100).toFixed(2)}% / Schwelle {((entry.requiredArea || 0) * 100).toFixed(2)}% · Bilddifferenz {entry.meanDifference?.toFixed(2)} / {entry.requiredMean?.toFixed(2)} · Maskiert {entry.maskedPercent?.toFixed(1)}%</p>}

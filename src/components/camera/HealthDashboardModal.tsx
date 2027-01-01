@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useListTools } from "../settings/useListTools";
 import {
   Activity,
   X,
@@ -141,6 +142,12 @@ export function HealthDashboardModal({
     return cams;
   }, [data, filter]);
 
+  const list = useListTools(filteredCameras, {
+    Priorität: camera => !camera.isOnline ? 0 : camera.streamBroken ? 1 : camera.streaming.active ? 2 : 3,
+    Kamera: camera => camera.name, IP: camera => camera.ip, Gruppe: camera => camera.group,
+    Verfügbarkeit: camera => camera.uptimePercent, Abbrüche: camera => camera.disconnects24h,
+    "Ping-Fehler": camera => camera.pingFailures, "Letzter Clip": camera => camera.lastFinishedClip,
+  }, camera => [camera.name, camera.ip, camera.group, camera.manufacturer, camera.resolution, camera.recordingDetail, camera.isOnline ? "Online" : "Offline"]);
   if (!isOpen) return null;
 
   return (
@@ -320,16 +327,17 @@ export function HealthDashboardModal({
 
         {/* Camera List (clean, fade-safe scrolling without top clipping) */}
         <div className={`${embedded ? "" : "flex-1 overflow-y-auto"} px-3.5 py-3 sm:px-5 sm:py-3.5 space-y-2`}>
-          {filteredCameras.length === 0 ? (
+          {list.controls}
+          {list.rows.length === 0 ? (
             <div className="py-12 text-center text-sm text-slate-400">
-              {filter === "issues"
+              {list.searching ? "Keine passenden Kameras." : filter === "issues"
                 ? "Keine Störungen – alle Kameras laufen stabil."
                 : filter === "active"
                 ? "Aktuell sind keine dauerhaften Streams aktiv (Standby / On Demand)."
                 : "Keine Kameras konfiguriert."}
             </div>
           ) : (
-            filteredCameras.map((cam) => {
+            list.rows.map((cam) => {
               const hasTracks = cam.streaming.tracks.length > 0;
               return (
                 <div

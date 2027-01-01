@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ResourceSnapshot } from "@/lib/resourceUsage";
 import { appendResourceSample, normalizeResourceHistory, RESOURCE_INTERVAL_MS, type ResourcePoint } from "@/lib/resourceHistory";
 import { ResourceHistoryChart } from "./ResourceHistoryChart";
+import { useListTools } from "../settings/useListTools";
 
 type PlaybackSample = { at: number; ms: number; bytes: number; diskMs: number; status: string };
 
@@ -51,6 +52,9 @@ export function ResourceBreakdown({ active }: { active: boolean }) {
     document.addEventListener("visibilitychange", refresh);
     return () => { disposed = true; controller?.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [active]);
+  const groups = useListTools(snapshot?.groups || [], {
+    CPU: group => group.cpuPercent, RAM: group => group.ramBytes, Prozesse: group => group.processes, Aufgabe: group => group.label,
+  }, group => [group.label, group.processes ? "Aktiv" : "Pausiert"], true);
   return <section aria-label="Ressourcen nach Aufgabe" className="space-y-3">
     <p>{snapshot?.mode === "separate" ? "Aufnahme-Dienst getrennt vom Webserver" : snapshot?.mode === "combined" ? "Webserver und Analyse laufen gemeinsam" : "Capture-Trennung nicht nachgewiesen"}</p>
     {failed && <p role="status" className="text-amber-300">Messung nicht aktuell; letzte Werte bleiben sichtbar.</p>}
@@ -77,7 +81,9 @@ export function ResourceBreakdown({ active }: { active: boolean }) {
         })}
       </div>
     </section>
-    {snapshot?.groups.map(group => <div key={group.id} data-resource-group={group.id} className="space-y-2 rounded border border-slate-700 p-3">
+    {groups.controls}
+    {groups.searching && !groups.rows.length && <p>Keine passenden Aufgaben.</p>}
+    {groups.rows.map(group => <div key={group.id} data-resource-group={group.id} className="space-y-2 rounded border border-slate-700 p-3">
       <strong>{group.label}</strong><span> · {group.processes} Prozess(e) · {(group.ramBytes / 1048576).toFixed(1)} MiB RSS</span>
       <UsageBar label="CPU" value={group.cpuPercent} /><UsageBar label="RAM" value={group.ramPercent} />
       {group.processes === 0 && <p className="text-slate-400">In dieser Stichprobe kein aktiver Prozess erfasst. Kurze Hilfsaufträge können zwischen den Messungen liegen.{group.id === "images" ? " Das bedeutet nicht, dass die Bildanalyse gestoppt ist; Arbeit im Node-Prozess wird dort mitgezählt." : ""}</p>}
