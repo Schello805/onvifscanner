@@ -47,13 +47,29 @@ export function MotionEventOverlay({ videoRef, clip, events, duration, playbackO
     return () => { disposed = true; cancelAnimationFrame(frame); observer.disconnect(); detach(); };
   }, [enabled, ready, timeline, playbackOffset, videoRef]);
   const rect = containedVideoRect(dimensions.width, dimensions.height, dimensions.videoWidth, dimensions.videoHeight);
+  const expandMinBox = (box: [number, number, number, number]): [number, number, number, number] => {
+    const MIN = 0.1;
+    let [x, y, w, h] = box;
+    if (w < MIN) {
+      x = Math.max(0, Math.min(1 - MIN, x + w / 2 - MIN / 2));
+      w = MIN;
+    }
+    if (h < MIN) {
+      y = Math.max(0, Math.min(1 - MIN, y + h / 2 - MIN / 2));
+      h = MIN;
+    }
+    return [x, y, w, h];
+  };
   return <div ref={host} aria-label="Bewegungsmarkierungen" className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
     {enabled && ready && rect && active.length > 0 && <>
       <div className="absolute" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}>
-        {active.flatMap(event => event.boxes.map((box, index) => <div key={`${event.id}-${index}`} data-motion-box={event.id} aria-label={`Bewegungsbereich um ${event.time}`} className="absolute border-2 border-amber-400 bg-amber-400/5" style={{ left: `${box[0] * 100}%`, top: `${box[1] * 100}%`, width: `${box[2] * 100}%`, height: `${box[3] * 100}%` }} />))}
+        {active.flatMap(event => event.boxes.map((rawBox, index) => {
+          const box = expandMinBox(rawBox);
+          return <div key={`${event.id}-${index}`} data-motion-box={event.id} aria-label={`Bewegungsbereich um ${event.time}`} className="absolute rounded-sm border-2 border-red-500 bg-red-500/10 shadow-[0_0_10px_rgba(239,68,68,0.4)]" style={{ left: `${box[0] * 100}%`, top: `${box[1] * 100}%`, width: `${box[2] * 100}%`, height: `${box[3] * 100}%` }} />;
+        }))}
       </div>
       <div className="absolute bottom-3 left-3 right-3 flex flex-wrap gap-1 text-[10px] sm:text-xs">
-        {active.map(event => <span key={event.id} data-motion-event={event.id} className="max-w-full rounded-lg border border-amber-400/50 bg-black/80 px-2 py-1 text-amber-200">Bewegung · {event.time} Uhr · {event.boxes.length ? 'Ereignisposition' : 'keine Positionsdaten gespeichert'}</span>)}
+        {active.map(event => <span key={event.id} data-motion-event={event.id} className="max-w-full rounded-lg border border-red-500/50 bg-black/80 px-2 py-1 text-red-200">Bewegung · {event.time} Uhr · {event.boxes.length ? 'Ereignisposition' : 'keine Positionsdaten gespeichert'}</span>)}
       </div>
     </>}
   </div>;

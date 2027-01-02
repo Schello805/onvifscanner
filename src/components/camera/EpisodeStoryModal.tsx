@@ -24,6 +24,7 @@ import {
   formatDiskReadSpeed,
   type DiskReadMetric,
 } from "@/lib/diskReadMetric";
+import { containedVideoRect } from "@/components/playback/motionOverlay";
 import {
   buildPlaybackDeepLink,
   type EpisodeEventInput,
@@ -97,6 +98,13 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
   const [videoReady, setVideoReady] = useState(false);
   const [motionState, setMotionState] = useState<"preroll" | "moving" | "still">("preroll");
   const [stillSeconds, setStillSeconds] = useState(0);
+  const [liveMotionBox, setLiveMotionBox] = useState<[number, number, number, number] | null>(null);
+  const [stageRect, setStageRect] = useState<{ width: number; height: number; videoWidth: number; videoHeight: number }>({
+    width: 0,
+    height: 0,
+    videoWidth: 0,
+    videoHeight: 0,
+  });
   const [resolvedMap, setResolvedMap] = useState<Record<string, ResolvedStation>>({});
   const [preloadedIds, setPreloadedIds] = useState<Record<string, boolean>>({});
   const [diskReadMetric, setDiskReadMetric] = useState<DiskReadMetric | null>(null);
@@ -105,6 +113,7 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
     setDiskReadMetric(metric);
   }, []);
 
+  const stageHostRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const filmstripRef = useRef<HTMLDivElement | null>(null);
@@ -232,6 +241,7 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
     setVideoReady(false);
     setMotionState("preroll");
     setStillSeconds(0);
+    setLiveMotionBox(null);
     lastMotionTimeRef.current = null;
     prevFrameLumaRef.current = null;
     stationAdvancedRef.current = false;
@@ -491,18 +501,27 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
 
       try {
         ctx.drawImage(video, 0, 0, SAMPLE_W, SAMPLE_H);
-        const rgba = ctx.getImageData(0, ROW_START, SAMPLE_W, ROW_END - ROW_START).data;
-        const pixelCount = SAMPLE_W * (ROW_END - ROW_START);
+        const activeRows = ROW_END - ROW_START;
+        const rgba = ctx.getImageData(0, ROW_START, SAMPLE_W, activeRows).data;
+        const pixelCount = SAMPLE_W * activeRows;
         const luma = new Uint8Array(pixelCount);
+        const colCounts = new Int32Array(SAMPLE_W);
+        const rowCounts = new Int32Array(activeRows);
         let changed = 0;
         const prev = prevFrameLumaRef.current;
 
-        for (let i = 0; i < pixelCount; i++) {
-          const base = i * 4;
-          const y = (rgba[base] * 77 + rgba[base + 1] * 150 + rgba[base + 2] * 29) >> 8;
-          luma[i] = y;
-          if (prev && Math.abs(y - prev[i]) > PIXEL_DIFF_THRESHOLD) {
-            changed += 1;
+        for (let r = 0; r < activeRows; r++) {
+          const rowOff = r * SAMPLE_W;
+          for (let c = 0; c < SAMPLE_W; c++) {
+            const idx = rowOff + c;
+            const base = idx * 4;
+            const y = (rgba[base] * 77 + rgba[base + 1] * 150 + rgba[base + 2] * 29) >> 8;
+            luma[idx] = y;
+            if (prev && Math.abs(y - prev[idx]) > PIXEL_DIFF_THRESHOLD) {
+              changed += 1;
+              colCounts[c] += 1;
+              rowCounts[r] += 1;
+            }
           }
         }
 
@@ -510,7 +529,67 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
 
         if (!prev) return;
 
+        // Keep contained video rect up to date for accurate red box placement
+        const bounds = stageHostRef.current?.getBoundingClientRect();
+        if (bounds && video.videoWidth > 0 && video.videoHeight > 0) {
+          setStageRect((prevRect) =>
+            prevRect.width === bounds.width &&
+            prevRect.height === bounds.height &&
+            prevRect.videoWidth === video.videoWidth &&
+            prevRect.videoHeight === video.videoHeight
+              ? prevRect
+              : {
+                  width: bounds.width,
+                  height: bounds.height,
+                  videoWidth: video.videoWidth,
+                  videoHeight: video.videoHeight,
+                }
+          );
+        }
+
         const hasMotion = changed / pixelCount >= MOTION_RATIO_THRESHOLD;
+        let nextBox: [number, number, number, number] | null = null;
+        if (hasMotion) {
+          const noiseCutoff = Math.max(1, Math.floor(changed * 0.02));
+          let minX = 0;
+          while (minX < SAMPLE_W && colCounts[minX] < noiseCutoff) minX++;
+          let maxX = SAMPLE_W - 1;
+          while (maxX >= 0 && colCounts[maxX] < noiseCutoff) maxX--;
+          let minY = 0;
+          while (minY < activeRows && rowCounts[minY] < noiseCutoff) minY++;
+          let maxY = activeRows - 1;
+          while (maxY >= 0 && rowCounts[maxY] < noiseCutoff) maxY--;
+
+          if (maxX >= minX && maxY >= minY) {
+            const spanW = maxX - minX + 1;
+            const spanH = maxY - minY + 1;
+            // Skip scene-wide diffuse changes (>=75% width or height)
+            if (spanW < SAMPLE_W * 0.75 && spanH < SAMPLE_H * 0.75) {
+              const padX = Math.max(2, Math.round(spanW * 0.08));
+              const padY = Math.max(2, Math.round(spanH * 0.08));
+              let left = Math.max(0, (minX - padX) / SAMPLE_W);
+              let right = Math.min(1, (maxX + 1 + padX) / SAMPLE_W);
+              let top = Math.max(0, (ROW_START + minY - padY) / SAMPLE_H);
+              let bottom = Math.min(1, (ROW_START + maxY + 1 + padY) / SAMPLE_H);
+
+              // Enforce minimum box size (10% width & 10% height)
+              const MIN_SIZE = 0.1;
+              if (right - left < MIN_SIZE) {
+                const cx = (left + right) / 2;
+                left = Math.max(0, Math.min(1 - MIN_SIZE, cx - MIN_SIZE / 2));
+                right = left + MIN_SIZE;
+              }
+              if (bottom - top < MIN_SIZE) {
+                const cy = (top + bottom) / 2;
+                top = Math.max(0, Math.min(1 - MIN_SIZE, cy - MIN_SIZE / 2));
+                bottom = top + MIN_SIZE;
+              }
+              nextBox = [left, top, right - left, bottom - top];
+            }
+          }
+        }
+        setLiveMotionBox(nextBox);
+
         if (elapsed < MIN_PREROLL_SEC) {
           if (hasMotion) lastMotionTimeRef.current = curTime;
           setMotionState("preroll");
@@ -667,7 +746,7 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
         </div>
 
         {/* Main 16:9 Story Stage */}
-        <div className="relative aspect-video w-full bg-black overflow-hidden select-none">
+        <div ref={stageHostRef} className="relative aspect-video w-full bg-black overflow-hidden select-none">
           {currentResolved.status === "video" ? (
             <>
               <video
@@ -689,6 +768,32 @@ export function EpisodeStoryModal({ episode, onClose }: EpisodeStoryModalProps) 
                 }}
                 onClick={() => setPlaying((p) => !p)}
               />
+              {videoReady && liveMotionBox && (() => {
+                const rect = containedVideoRect(
+                  stageRect.width,
+                  stageRect.height,
+                  stageRect.videoWidth,
+                  stageRect.videoHeight
+                );
+                if (!rect) return null;
+                return (
+                  <div
+                    className="pointer-events-none absolute z-10 overflow-hidden"
+                    style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+                    aria-label="Live-Bewegungsmarkierung"
+                  >
+                    <div
+                      className="absolute rounded-sm border-2 border-red-500 bg-red-500/10 shadow-[0_0_12px_rgba(239,68,68,0.45)] transition-all duration-200 ease-out"
+                      style={{
+                        left: `${liveMotionBox[0] * 100}%`,
+                        top: `${liveMotionBox[1] * 100}%`,
+                        width: `${liveMotionBox[2] * 100}%`,
+                        height: `${liveMotionBox[3] * 100}%`,
+                      }}
+                    />
+                  </div>
+                );
+              })()}
               {!videoReady && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35">
                   <div className="inline-flex items-center gap-2 rounded-full bg-black/75 border border-white/15 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm">

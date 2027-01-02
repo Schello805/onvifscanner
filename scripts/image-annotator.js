@@ -280,20 +280,33 @@ function extractMotionBoundingBox(changedPixelMap, width, height) {
     return null;
   }
 
-  // Add 5% margin around moving area for visual framing
+  // Add 6% margin around moving area for visual framing
   const marginX = Math.max(2, Math.round((maxX - minX + 1) * 0.06));
   const marginY = Math.max(2, Math.round((maxY - minY + 1) * 0.06));
-  const clampedMinX = Math.max(0, minX - marginX);
-  const clampedMinY = Math.max(0, minY - marginY);
-  const clampedMaxX = Math.min(width - 1, maxX + marginX);
-  const clampedMaxY = Math.min(height - 1, maxY + marginY);
+  let clampedMinX = Math.max(0, minX - marginX);
+  let clampedMinY = Math.max(0, minY - marginY);
+  let clampedMaxX = Math.min(width - 1, maxX + marginX);
+  let clampedMaxY = Math.min(height - 1, maxY + marginY);
 
-  return [
-    clampedMinX,
-    clampedMinY,
-    clampedMaxX - clampedMinX + 1,
-    clampedMaxY - clampedMinY + 1,
-  ];
+  // Enforce minimum box size (10% of frame width & height) so small movements stay clearly visible
+  const minBoxW = Math.max(8, Math.round(width * 0.1));
+  const minBoxH = Math.max(8, Math.round(height * 0.1));
+  let boxW = clampedMaxX - clampedMinX + 1;
+  let boxH = clampedMaxY - clampedMinY + 1;
+  if (boxW < minBoxW) {
+    const cx = (clampedMinX + clampedMaxX) / 2;
+    clampedMinX = Math.max(0, Math.min(width - minBoxW, Math.round(cx - minBoxW / 2)));
+    clampedMaxX = Math.min(width - 1, clampedMinX + minBoxW - 1);
+    boxW = clampedMaxX - clampedMinX + 1;
+  }
+  if (boxH < minBoxH) {
+    const cy = (clampedMinY + clampedMaxY) / 2;
+    clampedMinY = Math.max(0, Math.min(height - minBoxH, Math.round(cy - minBoxH / 2)));
+    clampedMaxY = Math.min(height - 1, clampedMinY + minBoxH - 1);
+    boxH = clampedMaxY - clampedMinY + 1;
+  }
+
+  return [clampedMinX, clampedMinY, boxW, boxH];
 }
 
 module.exports = {
