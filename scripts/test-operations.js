@@ -71,13 +71,18 @@ async function main() {
   });
   await watchdog.check([camera], '/test', {}, now);
   await watchdog.check([camera], '/test', {}, now + 15000);
+  await watchdog.check([camera], '/test', {}, now + 30000);
   assert.equal(incidents.length, 1);
   assert.equal(notifications.length, 1);
   online = true;
-  await watchdog.check([camera], '/test', {}, now + 30000);
+  await watchdog.check([camera], '/test', {}, now + 45000);
   assert.equal(incidents.length, 1);
   size = 20;
-  await watchdog.check([camera], '/test', {}, now + 45000);
+  await watchdog.check([camera], '/test', {}, now + 60000);
+  size = 30;
+  await watchdog.check([camera], '/test', {}, now + 75000);
+  size = 40;
+  await watchdog.check([camera], '/test', {}, now + 90000);
   assert.equal(incidents.at(-1).recovered, true);
   assert.equal(incidents.length, 2);
 
@@ -106,13 +111,17 @@ async function main() {
   timedOut = true;
   for (const seconds of [75,90,105]) await tick(seconds);
   assert.equal(transitions.length,0);
-  await tick(120);
+  for (const seconds of [120,135,150]) await tick(seconds);
   assert.match(transitions[0],/STORAGE_TIMEOUT/);
   timedOut = false;
-  await tick(123);
+  await tick(165);
   assert.equal(transitions.length,1);
   size++;
-  await tick(135);
+  await tick(180);
+  size++;
+  await tick(195);
+  size++;
+  await tick(210);
   assert.equal(transitions.length,2);
   assert.match(transitions[1],/wieder/);
   const busyMessages = [];
@@ -126,7 +135,7 @@ async function main() {
   for (const seconds of [0, 45, 90]) await busyWatchdog.check([camera], '/test', {}, now + seconds * 1000);
   assert.equal(busyStatus.storage, 'unknown');
   assert.equal(busyMessages.length, 0);
-  for (const seconds of [180, 195]) await busyWatchdog.check([camera], '/test', {}, now + seconds * 1000);
+  for (const seconds of [180, 195, 210]) await busyWatchdog.check([camera], '/test', {}, now + seconds * 1000);
   assert.equal(busyMessages.length, 1);
   assert.match(busyMessages[0], /Prüfprozesse ausgelastet/);
 

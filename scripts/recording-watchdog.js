@@ -106,6 +106,7 @@ function assessRecording(camera, observation, previous, now = Date.now()) {
 function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, notify = sendCameraNotification, publish = publishHealth, incident = addIncident, restore = readOperationalState, fetchPaths = fetch } = {}) {
   const previous = new Map();
   const issues = new Map();
+  const alertStates = new Map();
   const uncertainSince = new Map();
   const busySince = new Map();
   const verified = new Map();
@@ -199,14 +200,23 @@ function createRecordingWatchdog({ io = runStorageIO, verify = verifyVideo, noti
         const issue = observation.busyAlert && result.internal.expected ? 'check_busy' : result.public.recording;
         const problem = ['stalled', 'gap', 'unreadable', 'storage_offline', 'check_busy'].includes(issue);
         const old = issues.get(camera.id);
+        const alert = alertStates.get(camera.id) || { failures: 0, healthy: 0, notified: Boolean(old), lastSent: 0 };
+        alertStates.set(camera.id, alert);
+        alert.failures = problem ? alert.failures + 1 : 0;
+        alert.healthy = result.public.recording === 'writing' && !problem ? alert.healthy + 1 : 0;
         if (problem && (old !== issue || (issue === 'gap' && result.internal.lastGapEnd > (prior?.lastGapEnd || 0)))) {
           issues.set(camera.id, issue);
           incident({ cameraId: camera.id, cameraName: camera.name, code: issue, message: result.public.detail, recovered: false });
+        }
+        if (problem && !alert.notified && alert.failures >= 3 && now - alert.lastSent >= 300000) {
+          alert.notified = true;
+          alert.lastSent = now;
           notifications.push({ camera, message: result.public.detail, recovered: false });
-        } else if (!problem && old && result.public.recording === 'writing') {
+        } else if (!problem && old && alert.healthy >= 3) {
           issues.delete(camera.id);
           incident({ cameraId: camera.id, cameraName: camera.name, code: 'recovered', message: 'Aufnahme schreibt wieder. Frühere Lücken werden dadurch nicht aufgefüllt.', recovered: true });
-          notifications.push({ camera, message: 'Aufnahme schreibt wieder.', recovered: true });
+          if (alert.notified) notifications.push({ camera, message: 'Aufnahme schreibt wieder.', recovered: true });
+          alert.notified = false;
         }
       }
       const activeIds = new Set(cameras.map(camera => camera.id));
